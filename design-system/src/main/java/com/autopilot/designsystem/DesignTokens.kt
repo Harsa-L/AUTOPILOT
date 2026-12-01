@@ -12,6 +12,11 @@ enum class ThemeAppearanceMode {
   DARK,
 }
 
+enum class UiDensityMode {
+  COMPACT,
+  STANDARD,
+}
+
 @Immutable
 data class AutopilotFontSet(
   val display: FontFamily = FontFamily.SansSerif,
@@ -28,8 +33,8 @@ data class PrimitiveTokens(
   val space24: Dp = 24.dp,
   val space32: Dp = 32.dp,
   val radiusSmall: Dp = 8.dp,
-  val radiusMedium: Dp = 14.dp,
-  val radiusLarge: Dp = 20.dp,
+  val radiusMedium: Dp = 12.dp,
+  val radiusLarge: Dp = 16.dp,
   val borderHairline: Dp = 1.dp,
   val motionFastMs: Int = 160,
   val motionNormalMs: Int = 260,
@@ -51,20 +56,22 @@ data class SemanticColorTokens(
   val statusEmergency: Color,
   val statusInfo: Color,
   val isDark: Boolean,
+  val isOledPureBlack: Boolean = false,
 )
 
 @Immutable
 data class ComponentTokens(
-  val buttonHeight: Dp = 48.dp,
-  val buttonRadius: Dp = 12.dp,
-  val cardRadius: Dp = 16.dp,
-  val cardPadding: Dp = 16.dp,
-  val hudCornerRadius: Dp = 14.dp,
+  val buttonHeight: Dp = 40.dp,
+  val compactButtonHeight: Dp = 34.dp,
+  val buttonRadius: Dp = 10.dp,
+  val cardRadius: Dp = 12.dp,
+  val cardPadding: Dp = 12.dp,
+  val hudCornerRadius: Dp = 12.dp,
   val hudBackdropAlpha: Float = 0.78f,
   val blurRadiusDp: Dp = 12.dp,
-  val stickPadSize: Dp = 164.dp,
-  val iconSizeSm: Dp = 18.dp,
-  val iconSizeMd: Dp = 22.dp,
+  val stickPadSize: Dp = 132.dp,
+  val iconSizeSm: Dp = 16.dp,
+  val iconSizeMd: Dp = 20.dp,
 )
 
 @Immutable
@@ -72,6 +79,10 @@ data class ContextualEffects(
   val flightModeActive: Boolean = false,
   val thermalDegradeBlur: Boolean = false,
   val highContrastHud: Boolean = false,
+  val oledPureBlack: Boolean = false,
+  val oledBurnInShift: Boolean = true,
+  val oledDimChrome: Boolean = false,
+  val densityMode: UiDensityMode = UiDensityMode.COMPACT,
 )
 
 @Immutable

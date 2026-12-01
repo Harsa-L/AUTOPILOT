@@ -45,6 +45,7 @@ import com.autopilot.designsystem.LocalResolvedTheme
 import com.autopilot.designsystem.StatusBadge
 import com.autopilot.designsystem.StatusTone
 import com.autopilot.vision.DetectorAvailability
+import com.example.ui.components.MultiModelBlendCard
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -58,6 +59,11 @@ fun BenchmarkModelsTab(vm: VisionBenchmarkViewModel) {
   val confidenceThreshold by vm.confidenceThreshold.collectAsStateWithLifecycle()
   val cvEnabled by vm.cvEnabled.collectAsStateWithLifecycle()
   val availability by vm.detectorAvailability.collectAsStateWithLifecycle()
+  val blendConfig by vm.blendConfig.collectAsStateWithLifecycle()
+  val slotStatuses by vm.slotStatuses.collectAsStateWithLifecycle()
+  val delegateBenchmarks by vm.delegateBenchmarks.collectAsStateWithLifecycle()
+  val isBenchmarkingDelegates by vm.isBenchmarkingDelegates.collectAsStateWithLifecycle()
+  val arSpatialEnabled by vm.arSpatialEnabled.collectAsStateWithLifecycle()
   val sessions by vm.savedSessions.collectAsStateWithLifecycle()
   val comparisonResults by vm.comparisonResults.collectAsStateWithLifecycle()
   val isComparing by vm.isComparingModels.collectAsStateWithLifecycle()
@@ -97,7 +103,7 @@ fun BenchmarkModelsTab(vm: VisionBenchmarkViewModel) {
     }
 
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxSize().testTag("models_tab_list"),
     contentPadding = PaddingValues(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
@@ -152,6 +158,15 @@ fun BenchmarkModelsTab(vm: VisionBenchmarkViewModel) {
               )
             }
           }
+          selectedModel?.let { spec ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+              text =
+                "Tensor: ${spec.inputWidth}×${spec.inputHeight} · ${spec.tensorType.name} · Postprocess: ${spec.postprocessMode.name} · ${spec.numClasses} classes",
+              style = MaterialTheme.typography.labelSmall,
+              color = theme.colors.textSecondary,
+            )
+          }
         }
         Spacer(Modifier.height(8.dp))
         AutopilotButton(
@@ -200,6 +215,22 @@ fun BenchmarkModelsTab(vm: VisionBenchmarkViewModel) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "AR Depth & Surface Recognition",
+            style = MaterialTheme.typography.bodySmall,
+            color = theme.colors.textPrimary,
+          )
+          Switch(
+            checked = arSpatialEnabled,
+            onCheckedChange = { vm.setArSpatialEnabled(it) },
+            modifier = Modifier.testTag("benchmark_ar_spatial_switch"),
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Text(
             text = "Confidence Threshold",
@@ -221,16 +252,56 @@ fun BenchmarkModelsTab(vm: VisionBenchmarkViewModel) {
     }
 
     item {
+      MultiModelBlendCard(
+        models = models,
+        selectedModel = selectedModel,
+        blendConfig = blendConfig,
+        slotStatuses = slotStatuses,
+        onRefreshModels = { vm.refreshModels() },
+        onSelectPrimary = { vm.selectModel(it) },
+        onToggleAuxiliary = { spec, enabled -> vm.toggleAuxiliaryModel(spec, enabled) },
+        onSelectBlendMode = { vm.setBlendMode(it) },
+        onAuxWeightChange = { id, w -> vm.setAuxiliarySlotWeight(id, w) },
+        onUpdateEnabledTasks = { vm.setEnabledTasks(it) },
+        delegateBenchmarks = delegateBenchmarks,
+        isBenchmarkingDelegates = isBenchmarkingDelegates,
+        onBenchmarkDelegates = { vm.benchmarkActiveDelegates() },
+        onSelectSlotDelegatePolicy = { modelId, isPrimary, policy ->
+          vm.setSlotDelegatePolicy(modelId, isPrimary, policy)
+        },
+      )
+    }
+
+    item {
+      BenchmarkModelDiagnosticsCard(vm = vm)
+    }
+
+    item {
+      BenchmarkOpenVocabStudioCard(vm = vm)
+    }
+
+    item {
+      BenchmarkPtConverterCard(vm = vm)
+    }
+
+    item {
       AutopilotCard(modifier = Modifier.fillMaxWidth()) {
         Text(
-          text = "Controlled Model Comparison (Same Recorded Degraded Video)",
+          text = "Controlled Replay Benchmark (Same Recorded MP4)",
           style = MaterialTheme.typography.titleSmall,
           color = theme.colors.textPrimary,
         )
         Spacer(Modifier.height(4.dp))
         Text(
           text =
-            "Select a recorded session to evaluate every discovered model deterministically on the exact same degraded frames.",
+            when {
+              models.size >= 2 ->
+                "Select a recorded session to evaluate all ${models.size} imported models deterministically on the exact same degraded frames."
+              models.size == 1 ->
+                "1 model loaded (${models.first().displayName}): runs a controlled GPU vs CPU accelerator benchmark on the recorded video."
+              else ->
+                "No .tflite loaded yet: runs an authentic C++20 Optical Flow replay benchmark (import 1+ .tflite models above for ML comparison)."
+            },
           style = MaterialTheme.typography.bodySmall,
           color = theme.colors.textSecondary,
         )
@@ -259,11 +330,17 @@ fun BenchmarkModelsTab(vm: VisionBenchmarkViewModel) {
           }
           Spacer(Modifier.height(8.dp))
           val chosen = replayableSessions.firstOrNull { it.sessionId == selectedSessionId }
+          val actionLabel =
+            when {
+              isComparing -> "Running Comparison..."
+              models.size >= 2 -> "Run Controlled Comparison (${models.size} models)"
+              models.size == 1 -> "Compare ${models.first().displayName} (GPU vs CPU)"
+              else -> "Run Optical Flow Baseline (No .tflite)"
+            }
           AutopilotButton(
-            text =
-              if (isComparing) "Running Comparison..." else "Run Controlled Comparison (${models.size} models)",
+            text = actionLabel,
             onClick = { if (chosen != null) vm.runControlledModelComparison(chosen, models) },
-            enabled = !isComparing && models.isNotEmpty() && chosen != null,
+            enabled = !isComparing && chosen != null,
             icon = Icons.Default.CompareArrows,
             tone = AutopilotButtonTone.PRIMARY,
             modifier = Modifier.fillMaxWidth(),

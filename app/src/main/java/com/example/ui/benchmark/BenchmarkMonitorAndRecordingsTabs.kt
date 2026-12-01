@@ -91,12 +91,24 @@ fun BenchmarkMonitorTab(vm: VisionBenchmarkViewModel) {
         ) {
           TelemetryPill("Source", "${"%.1f".format(m.sourceFps)} fps", Modifier.weight(1f), StatusTone.INFO)
           TelemetryPill("Degraded", "${"%.1f".format(m.degradedFps)} fps", Modifier.weight(1f), StatusTone.WARNING)
-          TelemetryPill("Infer", "${"%.1f".format(m.inferenceFps)} fps", Modifier.weight(1f), StatusTone.NOMINAL)
+          TelemetryPill(
+            "ML Infer",
+            if (m.mlModelLoaded) "${"%.1f".format(m.inferenceFps)} fps" else "0.0 (None)",
+            Modifier.weight(1f),
+            if (m.mlModelLoaded) StatusTone.NOMINAL else StatusTone.WARNING,
+          )
+          TelemetryPill("Flow", "${"%.1f".format(m.flowFps)} fps", Modifier.weight(1f), StatusTone.INFO)
         }
         Spacer(Modifier.height(10.dp))
         FpsLineChart(
           samples = m.historySamples,
           modifier = Modifier.fillMaxWidth().height(120.dp),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = "Blue: Source · Amber: Degraded · Green: LiteRT ML · Purple: Optical Flow",
+          style = MaterialTheme.typography.labelSmall,
+          color = theme.colors.textSecondary,
         )
       }
     }
@@ -132,6 +144,12 @@ fun BenchmarkMonitorTab(vm: VisionBenchmarkViewModel) {
         LatencyLineChart(
           samples = m.historySamples,
           modifier = Modifier.fillMaxWidth().height(110.dp),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = "Orange: End-to-End · Cyan: ${if (m.mlModelLoaded) "LiteRT Infer" else "Flow ms"}",
+          style = MaterialTheme.typography.labelSmall,
+          color = theme.colors.textSecondary,
         )
       }
     }
@@ -183,7 +201,7 @@ fun BenchmarkMonitorTab(vm: VisionBenchmarkViewModel) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-          text = "${m.gpuMetricsNote} · Codec: ${m.codecStatusLabel}",
+          text = "Model: ${m.activeModelLabel} · ${m.gpuMetricsNote} · Codec: ${m.codecStatusLabel}",
           style = MaterialTheme.typography.labelSmall,
           color = theme.colors.textSecondary,
         )
@@ -208,6 +226,7 @@ private fun FpsLineChart(samples: List<MetricsSample>, modifier: Modifier = Modi
       drawSeries(samples.map { it.sourceFps }, maxY, Color(0xFF40C4FF))
       drawSeries(samples.map { it.degradedFps }, maxY, Color(0xFFFFB74D))
       drawSeries(samples.map { it.inferenceFps }, maxY, Color(0xFF69F0AE))
+      drawSeries(samples.map { it.flowFps }, maxY, Color(0xFFCE93D8))
     }
   }
 }
@@ -376,8 +395,13 @@ fun BenchmarkRecordingsTab(vm: VisionBenchmarkViewModel) {
               )
             }
             StatusBadge(
-              label = "${"%.1f".format(session.metricsSummary.inferenceFps)} FPS",
-              tone = StatusTone.INFO,
+              label =
+                if (session.metricsSummary.mlModelLoaded) {
+                  "${"%.1f".format(session.metricsSummary.inferenceFps)} ML FPS"
+                } else {
+                  "${"%.1f".format(session.metricsSummary.flowFps)} Flow FPS"
+                },
+              tone = if (session.metricsSummary.mlModelLoaded) StatusTone.NOMINAL else StatusTone.INFO,
             )
           }
           Spacer(Modifier.height(6.dp))
@@ -521,10 +545,16 @@ private fun Mp4ScrubberDialog(
     title = { Text("${fileInfo.role} Frame Inspector") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val ratio =
+          if (fileInfo.width > 0 && fileInfo.height > 0) {
+            (fileInfo.width.toFloat() / fileInfo.height.toFloat()).coerceIn(0.6f, 2.1f)
+          } else {
+            4f / 3f
+          }
         Box(
           modifier =
             Modifier.fillMaxWidth()
-              .aspectRatio(4f / 3f)
+              .aspectRatio(ratio)
               .clip(RoundedCornerShape(8.dp))
               .background(Color.Black),
           contentAlignment = Alignment.Center,

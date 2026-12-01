@@ -47,12 +47,15 @@ object AutoDegradationScheduler {
         val t = cyclePos.coerceIn(0f, 1f) * auto.stressIntensity.coerceIn(0.2f, 1.0f)
         val eff =
           base.copy(
-            gaussianBlur = (base.gaussianBlur + t * 3.0f).coerceIn(0f, 5f),
-            motionBlurPx = (base.motionBlurPx + t * 14f).coerceIn(0f, 24f),
-            noiseStrength = (base.noiseStrength + t * 0.25f).coerceIn(0f, 0.5f),
+            gaussianBlur = (base.gaussianBlur + t * 2.4f).coerceIn(0f, 5f),
+            motionBlurPx = (base.motionBlurPx + t * 12f).coerceIn(0f, 24f),
+            noiseStrength = (base.noiseStrength + t * 0.20f).coerceIn(0f, 0.5f),
             compressionBlockStrength = (base.compressionBlockStrength + t * 0.85f).coerceIn(0f, 1f),
-            pixelationBlock = (base.pixelationBlock + (t * 4f).toInt()).coerceIn(1, 16),
+            pixelationBlock = (base.pixelationBlock + (t * 3f).toInt()).coerceIn(1, 16),
             exposureEv = (base.exposureEv - t * 1.4f).coerceIn(-3f, 3f),
+            rollingShutterWobble = (base.rollingShutterWobble + t * 0.55f).coerceIn(0f, 1f),
+            sliceCorruptionPct = (base.sliceCorruptionPct + t * 0.25f).coerceIn(0f, 1f),
+            temporalSmearStrength = (base.temporalSmearStrength + t * 0.45f).coerceIn(0f, 1f),
             transmission =
               base.transmission.copy(
                 packetLossPct = (base.transmission.packetLossPct + t * 18f).coerceIn(0f, 60f),
@@ -67,13 +70,16 @@ object AutoDegradationScheduler {
         val s = auto.stressIntensity.coerceIn(0.2f, 1.0f)
         val eff =
           base.copy(
-            gaussianBlur = (rng.nextFloat() * 2.5f * s).coerceIn(0f, 5f),
-            motionBlurPx = (rng.nextFloat() * 12f * s).coerceIn(0f, 24f),
+            gaussianBlur = (rng.nextFloat() * 2.2f * s).coerceIn(0f, 5f),
+            motionBlurPx = (rng.nextFloat() * 11f * s).coerceIn(0f, 24f),
             motionBlurAngleDeg = rng.nextFloat() * 180f,
-            noiseStrength = (rng.nextFloat() * 0.22f * s).coerceIn(0f, 0.5f),
-            compressionBlockStrength = (rng.nextFloat() * 0.80f * s).coerceIn(0f, 1f),
-            exposureEv = ((rng.nextFloat() - 0.5f) * 2.6f * s).coerceIn(-3f, 3f),
+            noiseStrength = (rng.nextFloat() * 0.18f * s).coerceIn(0f, 0.5f),
+            compressionBlockStrength = (rng.nextFloat() * 0.82f * s).coerceIn(0f, 1f),
+            exposureEv = ((rng.nextFloat() - 0.5f) * 2.4f * s).coerceIn(-3f, 3f),
             contrast = (1.0f + (rng.nextFloat() - 0.5f) * 0.45f * s).coerceIn(0.4f, 1.8f),
+            rollingShutterWobble = (rng.nextFloat() * 0.6f * s).coerceIn(0f, 1f),
+            sliceCorruptionPct = (rng.nextFloat() * 0.22f * s).coerceIn(0f, 1f),
+            sensorBandingStrength = (rng.nextFloat() * 0.30f * s).coerceIn(0f, 1f),
             transmission =
               base.transmission.copy(
                 packetLossPct = (rng.nextFloat() * 14f * s).coerceIn(0f, 50f),
@@ -88,16 +94,17 @@ object AutoDegradationScheduler {
         when (phase) {
           0 ->
             ScheduledStep(
-              base.copy(gaussianBlur = 0.3f, noiseStrength = 0.02f),
-              "Stage 1/4: Baseline",
+              base.copy(gaussianBlur = 0.3f, noiseStrength = 0.02f, lensDistortion = 0.20f, vignetteStrength = 0.25f),
+              "Stage 1/4: Toy Optics",
               frameSeed,
             )
           1 ->
             ScheduledStep(
               base.copy(
-                bitrateKbps = 260,
+                bitrateKbps = 240,
                 compressionBlockStrength = 0.72f,
                 chromaSubsample = 4,
+                temporalSmearStrength = 0.48f,
               ),
               "Stage 2/4: Bitrate Collapse",
               frameSeed,
@@ -105,19 +112,21 @@ object AutoDegradationScheduler {
           2 ->
             ScheduledStep(
               base.copy(
-                motionBlurPx = 12f,
+                motionBlurPx = 10f,
                 motionBlurAngleDeg = 15f,
-                exposureEv = -1.5f,
+                rollingShutterWobble = 0.65f,
+                exposureEv = -1.4f,
+                sensorBandingStrength = 0.30f,
                 noiseStrength = 0.16f,
               ),
-              "Stage 3/4: Low-Light Motion",
+              "Stage 3/4: Low-Light Jello",
               frameSeed,
             )
           else ->
             ScheduledStep(
               base.copy(
-                pixelationBlock = 3,
                 compressionBlockStrength = 0.55f,
+                sliceCorruptionPct = 0.30f,
                 transmission =
                   base.transmission.copy(
                     packetLossPct = 15f,
@@ -126,7 +135,7 @@ object AutoDegradationScheduler {
                     blackoutBurstPct = 2f,
                   ),
               ),
-              "Stage 4/4: RF Instability",
+              "Stage 4/4: UDP Slice Loss",
               frameSeed,
             )
         }
@@ -138,14 +147,20 @@ object AutoDegradationScheduler {
         val waveCos = 0.5f + 0.5f * cos(cyclePos * 2.0 * PI).toFloat()
         val eff =
           base.copy(
-            gaussianBlur = (1.1f + wave * 1.8f) * s,
-            motionBlurPx = (6f + waveCos * 10f) * s,
+            gaussianBlur = (0.9f + wave * 1.4f) * s,
+            motionBlurPx = (4f + waveCos * 9f) * s,
             motionBlurAngleDeg = (cyclePos * 360f) % 180f,
-            noiseStrength = (0.08f + wave * 0.16f) * s,
+            noiseStrength = (0.07f + wave * 0.14f) * s,
             compressionBlockStrength = (0.45f + waveCos * 0.45f) * s,
-            pixelationBlock = if (wave > 0.65f) 3 else 2,
-            exposureEv = (-1.3f * wave) * s,
+            exposureEv = (-1.2f * wave) * s,
             chromaSubsample = 4,
+            lensDistortion = 0.35f * s,
+            vignetteStrength = 0.40f * s,
+            chromaticAberrationPx = 2.0f * s,
+            rollingShutterWobble = (0.25f + wave * 0.45f) * s,
+            sliceCorruptionPct = (0.08f + waveCos * 0.22f) * s,
+            temporalSmearStrength = 0.35f * s,
+            sensorBandingStrength = 0.22f * s,
             transmission =
               base.transmission.copy(
                 packetLossPct = 10f * s,
@@ -182,11 +197,18 @@ class DegradationEngine : AutoCloseable {
   private var cleanBitmap: Bitmap? = null
   private var degradedBitmap: Bitmap? = null
   private val intParams = IntArray(7)
-  private val floatParams = FloatArray(12)
+  private val floatParams = FloatArray(20)
 
   fun ensureInitialized() {
     if (nativeHandle == 0L && AutopilotNativeBridge.isNativeLoaded) {
       nativeHandle = AutopilotNativeBridge.nativeCreateDegraderEngine()
+    }
+  }
+
+  @Synchronized
+  fun resetTemporalState() {
+    if (nativeHandle != 0L && AutopilotNativeBridge.isNativeLoaded) {
+      AutopilotNativeBridge.nativeResetDegraderEngine(nativeHandle)
     }
   }
 
@@ -373,6 +395,14 @@ class DegradationEngine : AutoCloseable {
     floatParams[9] = config.colorDistortion.coerceIn(0f, 1.0f)
     floatParams[10] = config.exposureEv.coerceIn(-3.0f, 3.0f)
     floatParams[11] = config.compressionBlockStrength.coerceIn(0f, 1.0f)
+    floatParams[12] = config.lensDistortion.coerceIn(0f, 1.0f)
+    floatParams[13] = config.vignetteStrength.coerceIn(0f, 1.0f)
+    floatParams[14] = config.chromaticAberrationPx.coerceIn(0f, 6.0f)
+    floatParams[15] = config.rollingShutterWobble.coerceIn(0f, 1.0f)
+    floatParams[16] = config.sliceCorruptionPct.coerceIn(0f, 1.0f)
+    floatParams[17] = config.temporalSmearStrength.coerceIn(0f, 1.0f)
+    floatParams[18] = config.sensorBandingStrength.coerceIn(0f, 1.0f)
+    floatParams[19] = config.colorCastWarmth.coerceIn(-1.0f, 1.0f)
   }
 
   private fun ensureCleanResources(w: Int, h: Int) {

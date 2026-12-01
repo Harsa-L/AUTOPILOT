@@ -12,6 +12,7 @@ import com.autopilot.designsystem.ContextualEffects
 import com.autopilot.designsystem.ThemeAppearanceMode
 import com.autopilot.designsystem.ThemeManager
 import com.autopilot.designsystem.ThemeRuntimeState
+import com.autopilot.designsystem.UiDensityMode
 import com.autopilot.drone.protocolapi.ConnectionConfig
 import com.autopilot.drone.protocolapi.DroneCapabilities
 import com.autopilot.drone.protocolapi.DroneTelemetry
@@ -44,16 +45,48 @@ import com.autopilot.flight.touch.JoystickMode
 import com.autopilot.flight.touch.TouchControlEngine
 import com.autopilot.flight.touch.TouchPointPx
 import com.autopilot.flight.touch.TouchZoneRuntime
+import com.autopilot.video.CameraAnchorPose3D
+import com.autopilot.video.CameraFeedKind
+import com.autopilot.video.CameraSourceProfile
+import com.autopilot.video.CameraSourceProfilesCodec
+import com.autopilot.video.DiscoveredLanCamera
+import com.autopilot.video.MultiCamLayoutMode
+import com.autopilot.video.MultiCameraCoordinator
 import com.autopilot.video.MvFilterPreset
+import com.autopilot.video.PhoneCameraDescriptor
 import com.autopilot.video.VideoCaptureState
 import com.autopilot.video.VideoFrameTransform
 import com.autopilot.video.VideoPipelineController
 import com.autopilot.video.VideoStreamState
+import com.autopilot.vision.AuxiliaryModelConfig
+import com.autopilot.vision.CameraPose3D
+import com.autopilot.vision.DelegateBenchmarkRecord
 import com.autopilot.vision.DetectorAvailability
+import com.autopilot.vision.HardwareDelegatePolicy
+import com.autopilot.vision.MultiModelBlendConfig
+import com.autopilot.vision.MultiModelBlendMode
+import com.autopilot.vision.MultiModelSlotStatus
+import com.autopilot.vision.NamedAnchor3D
+import com.autopilot.vision.OpenVocabConfigStore
+import com.autopilot.vision.OpenVocabPromptConfig
 import com.autopilot.vision.OpticalFlowHoverController
+import com.autopilot.vision.Reconstruction3DSnapshot
+import com.autopilot.vision.RemoteTargetHandoffController
+import com.autopilot.vision.RemoteTargetHandoffPhase
+import com.autopilot.vision.RemoteTargetHandoffState
+import com.autopilot.vision.Spatial3DReconstructionEngine
+import com.autopilot.vision.TargetGeo3D
+import com.autopilot.vision.TfliteModelInspectionReport
 import com.autopilot.vision.TrackedTarget
+import com.autopilot.vision.Vec3F
 import com.autopilot.vision.VisionFrameResult
+import com.autopilot.vision.VisionModelRegistry
+import com.autopilot.vision.VisionModelSpec
 import com.autopilot.vision.VisionPipelineCoordinator
+import com.autopilot.vision.VisionTaskType
+import com.autopilot.vision.WifiDroneLocalizer
+import com.autopilot.vision.WifiDronePoseEstimate
+import com.autopilot.vision.WifiRangingMath
 import com.example.data.AutopilotDatabase
 import com.example.data.AutopilotRepository
 import com.example.data.AutopilotUserPrefs
@@ -116,8 +149,16 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
   val themeManager = ThemeManager()
   val wifiController = WifiConnectivityController(application)
   val flightController = FlightStateController(viewModelScope)
-  val videoPipeline = VideoPipelineController(viewModelScope, dispatchers)
+  val multiCameraCoordinator = MultiCameraCoordinator(application, viewModelScope, dispatchers)
+  val videoPipeline: VideoPipelineController
+    get() = multiCameraCoordinator.droneVideoPipeline
   val visionCoordinator = VisionPipelineCoordinator(application, dispatchers, preferGpu = true)
+  private val droneHandoffVisionCoordinator =
+    VisionPipelineCoordinator(application, dispatchers, preferGpu = true, sessionName = "handoff_drone")
+
+  val wifiDroneLocalizer = WifiDroneLocalizer(application)
+  private val spatial3DEngine = Spatial3DReconstructionEngine()
+  private val handoffController = RemoteTargetHandoffController()
 
   val inputMixer = FlightInputMixer()
   val touchControlEngine = TouchControlEngine()
@@ -229,10 +270,29 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
   val fixedHeightMode: StateFlow<Boolean> = flightController.fixedHeightMode
   val linkRxVerified: StateFlow<Boolean> = flightController.linkRxVerified
   val cameraTiltStep: StateFlow<Int> = flightController.cameraTiltStep
-  val videoState: StateFlow<VideoStreamState> = videoPipeline.streamState
+  val videoState: StateFlow<VideoStreamState> = multiCameraCoordinator.primaryDisplayState
+  val secondaryPipState: StateFlow<VideoStreamState> = multiCameraCoordinator.secondaryPipState
+  val activeCameraProfile: StateFlow<CameraSourceProfile> = multiCameraCoordinator.activeProfile
+  val multiCamLayoutMode: StateFlow<MultiCamLayoutMode> = multiCameraCoordinator.layoutMode
+  val multiCamBlendAlpha: StateFlow<Float> = multiCameraCoordinator.blendAlpha
+  val savedRemoteCameraProfiles: StateFlow<List<CameraSourceProfile>> = multiCameraCoordinator.savedRemoteProfiles
+  val detectedPhoneCameras: StateFlow<List<PhoneCameraDescriptor>> = multiCameraCoordinator.detectedPhoneCameras
+  val discoveredLanCameras: StateFlow<List<DiscoveredLanCamera>> = multiCameraCoordinator.discoveredLanCameras
+  val isScanningLanCameras: StateFlow<Boolean> = multiCameraCoordinator.isScanningLanCameras
+  val auxRemoteProfile: StateFlow<CameraSourceProfile?> = multiCameraCoordinator.auxRemoteProfile
+  val auxRemoteStreamState: StateFlow<VideoStreamState> = multiCameraCoordinator.auxRemoteStreamState
   val captureState: StateFlow<VideoCaptureState> = videoPipeline.captureState
   val visionResult: StateFlow<VisionFrameResult?> = visionCoordinator.latestResult
+  val secondaryVisionResult: StateFlow<VisionFrameResult?> = droneHandoffVisionCoordinator.latestResult
   val detectorAvailability: StateFlow<DetectorAvailability> = visionCoordinator.availability
+  val availableVisionModels: StateFlow<List<VisionModelSpec>> = visionCoordinator.availableModels
+  val visionInspectionReport: StateFlow<TfliteModelInspectionReport?> = visionCoordinator.inspectionReport
+  val visionOpenVocabConfig: StateFlow<OpenVocabPromptConfig?> = visionCoordinator.openVocabConfig
+  val visionBlendConfig: StateFlow<MultiModelBlendConfig> = visionCoordinator.blendConfig
+  val visionSlotStatuses: StateFlow<List<MultiModelSlotStatus>> = visionCoordinator.slotStatuses
+  val visionDelegateBenchmarks: StateFlow<Map<String, DelegateBenchmarkRecord>> = visionCoordinator.delegateBenchmarks
+  val arSpatialAssistEnabled: StateFlow<Boolean> = visionCoordinator.arSpatialEnabled
+  val wifiDronePose: StateFlow<WifiDronePoseEstimate> = wifiDroneLocalizer.poseEstimate
   val automationState: StateFlow<AutomationState> = automationCoordinator.state
   val gravityStatus: StateFlow<GravityRuntimeStatus> = gravityHandler.status
   val builtInMacros: List<FlightMacroPreset>
@@ -297,6 +357,9 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
   private val _activeTargetTask = MutableStateFlow<ActiveTargetTask?>(null)
   val activeTargetTask: StateFlow<ActiveTargetTask?> = _activeTargetTask.asStateFlow()
 
+  private val _isBenchmarkingDelegates = MutableStateFlow(false)
+  val isBenchmarkingDelegates: StateFlow<Boolean> = _isBenchmarkingDelegates.asStateFlow()
+
   private val _interactionModeState = MutableStateFlow(InteractionModeState())
   val interactionModeState: StateFlow<InteractionModeState> = _interactionModeState.asStateFlow()
 
@@ -317,6 +380,24 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
 
   private val _hoverAssistEnabled = MutableStateFlow(false)
   val hoverAssistEnabled: StateFlow<Boolean> = _hoverAssistEnabled.asStateFlow()
+
+  private val _wifiGeolocationEnabled = MutableStateFlow(false)
+  val wifiGeolocationEnabled: StateFlow<Boolean> = _wifiGeolocationEnabled.asStateFlow()
+
+  private val _reconstruction3DEnabled = MutableStateFlow(false)
+  val reconstruction3DEnabled: StateFlow<Boolean> = _reconstruction3DEnabled.asStateFlow()
+
+  private val _spatialRadarVisible = MutableStateFlow(true)
+  val spatialRadarVisible: StateFlow<Boolean> = _spatialRadarVisible.asStateFlow()
+
+  private val _dualFeedConcurrentCvEnabled = MutableStateFlow(false)
+  val dualFeedConcurrentCvEnabled: StateFlow<Boolean> = _dualFeedConcurrentCvEnabled.asStateFlow()
+
+  private val _reconstruction3D = MutableStateFlow(Reconstruction3DSnapshot())
+  val reconstruction3D: StateFlow<Reconstruction3DSnapshot> = _reconstruction3D.asStateFlow()
+
+  private val _handoffState = MutableStateFlow(RemoteTargetHandoffState())
+  val handoffState: StateFlow<RemoteTargetHandoffState> = _handoffState.asStateFlow()
 
   private val _diagSummary = MutableStateFlow("")
   val diagSummary: StateFlow<String> = _diagSummary.asStateFlow()
@@ -357,6 +438,37 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
   init {
     wifiController.refreshCurrentWifiState()
     visionCoordinator.initializeAsync()
+    droneHandoffVisionCoordinator.initializeAsync()
+    multiCameraCoordinator.setFrameListeners(
+      onDroneFrame = { bmp, isSynth ->
+        val active = multiCameraCoordinator.activeProfile.value
+        val dualPipActive =
+          multiCameraCoordinator.layoutMode.value != MultiCamLayoutMode.SINGLE_PRIMARY
+        if (!active.isScoutCamera) {
+          if (shouldRunPrimaryVision()) {
+            visionCoordinator.submitFrame(bmp, isSynth)
+          }
+        } else if (_handoffState.value.isActive || (_dualFeedConcurrentCvEnabled.value && dualPipActive)) {
+          droneHandoffVisionCoordinator.submitFrame(bmp, isSynth)
+        }
+      },
+      onScoutFrame = { bmp, _ ->
+        val active = multiCameraCoordinator.activeProfile.value
+        if (active.isScoutCamera && shouldRunPrimaryVision()) {
+          visionCoordinator.submitFrame(bmp, isSynthetic = false)
+        }
+      },
+      onAuxScoutFrame = { bmp, _ ->
+        val dualPipActive =
+          multiCameraCoordinator.layoutMode.value != MultiCamLayoutMode.SINGLE_PRIMARY
+        if (!multiCameraCoordinator.activeProfile.value.isScoutCamera &&
+          _dualFeedConcurrentCvEnabled.value &&
+          dualPipActive
+        ) {
+          droneHandoffVisionCoordinator.submitFrame(bmp, isSynthetic = false)
+        }
+      },
+    )
 
     viewModelScope.launch {
       val prefs = prefsStore.preferences.first()
@@ -386,10 +498,14 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       )
       _visionOverlayEnabled.value = prefs.visionOverlayEnabled
       _hoverAssistEnabled.value = prefs.opticalFlowHoverAssistEnabled
+      _wifiGeolocationEnabled.value = prefs.wifiGeolocationEnabled
+      _reconstruction3DEnabled.value = prefs.reconstruction3DEnabled
+      _spatialRadarVisible.value = prefs.spatialRadarVisible
+      _dualFeedConcurrentCvEnabled.value = prefs.dualFeedConcurrentCvEnabled
+      wifiDroneLocalizer.configureCalibration(prefs.wifiCalOffsetDb, prefs.wifiPathLossExponent)
+      wifiDroneLocalizer.setEnabled(prefs.wifiGeolocationEnabled || prefs.reconstruction3DEnabled)
       flightController.allowExperimentalFlightCommands = prefs.allowExperimentalFlightCommands
-      visionCoordinator.setEnabled(
-        prefs.visionOverlayEnabled || _targetSelectionEnabled.value || prefs.opticalFlowHoverAssistEnabled
-      )
+      syncVisionCoordinatorActive()
       visionCoordinator.updateCalibration(prefs.calibrationFocalLengthPx, prefs.calibrationVerified)
       visionCoordinator.updateConfidenceThreshold(prefs.visionConfidenceThreshold)
       _targetActionConfig.value =
@@ -400,8 +516,16 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       themeManager.selectTheme(prefs.activeThemeId)
       themeManager.setAppearanceMode(prefs.appearanceMode)
       themeManager.setContextualEffects(
-        ContextualEffects(thermalDegradeBlur = prefs.thermalDegradeBlur)
+        ContextualEffects(
+          thermalDegradeBlur = prefs.thermalDegradeBlur,
+          oledPureBlack = prefs.oledPureBlack,
+          oledBurnInShift = prefs.oledBurnInShift,
+          oledDimChrome = prefs.oledDimChrome,
+          densityMode = if (prefs.uiCompactDensity) UiDensityMode.COMPACT else UiDensityMode.STANDARD,
+        )
       )
+      restoreProductionVisionPrefs(prefs)
+      restoreMultiCamPrefs(prefs)
       syncLivePrefTargets(prefs)
     }
 
@@ -413,6 +537,51 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
 
     startVisionTrackingLoop()
     startGravityWatchdogLoop()
+  }
+
+  private fun restoreMultiCamPrefs(prefs: AutopilotUserPrefs) {
+    multiCameraCoordinator.loadSavedRemoteProfiles(prefs.remoteCameraProfilesJson)
+    syncRemoteAnchorsToLocalizer()
+    val savedProfile =
+      multiCameraCoordinator.allAvailableProfiles().firstOrNull { it.id == prefs.activeCameraProfileId }
+    if (savedProfile != null && savedProfile.kind == CameraFeedKind.REMOTE_IP_WIFI) {
+      multiCameraCoordinator.selectCameraSource(savedProfile)
+    }
+    val parsedLayout =
+      runCatching { MultiCamLayoutMode.valueOf(prefs.multiCamLayoutMode) }
+        .getOrDefault(MultiCamLayoutMode.SINGLE_PRIMARY)
+    multiCameraCoordinator.setLayoutMode(parsedLayout)
+  }
+
+  private fun restoreProductionVisionPrefs(prefs: AutopilotUserPrefs) {
+    val models = VisionModelRegistry.discoverModels(getApplication())
+    if (prefs.visionSelectedModelId.isNotBlank()) {
+      models.firstOrNull { it.id == prefs.visionSelectedModelId }?.let { spec ->
+        visionCoordinator.selectModel(spec, prefs.preferGpuLiteRt)
+        droneHandoffVisionCoordinator.selectModel(spec, prefs.preferGpuLiteRt)
+      }
+    }
+    val auxIds = prefs.visionAuxModelIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(2)
+    val parsedMode = runCatching { MultiModelBlendMode.valueOf(prefs.visionBlendMode) }.getOrDefault(MultiModelBlendMode.COMPOSITE_TASKS)
+    val parsedTasks =
+      if (prefs.visionEnabledTasksCsv.isBlank()) {
+        VisionTaskType.entries.toSet()
+      } else {
+        prefs.visionEnabledTasksCsv.split(",")
+          .mapNotNull { name -> runCatching { VisionTaskType.valueOf(name.trim()) }.getOrNull() }
+          .toSet()
+          .ifEmpty { VisionTaskType.entries.toSet() }
+      }
+    visionCoordinator.setBlendConfig(
+      MultiModelBlendConfig(
+        enabled = prefs.visionMultiModelEnabled && auxIds.isNotEmpty(),
+        blendMode = parsedMode,
+        auxiliarySlots = auxIds.map { AuxiliaryModelConfig(modelId = it, enabled = true, weight = 0.75f) },
+        enabledTasks = parsedTasks,
+      ),
+      preferGpu = prefs.preferGpuLiteRt,
+    )
+    visionCoordinator.setArSpatialEnabled(prefs.arSpatialAssistEnabled)
   }
 
   private fun startGravityWatchdogLoop() {
@@ -440,7 +609,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
     val effectiveRot =
       if (prefs.videoRotationAuto) entry.descriptor.defaultAutoRotationDeg
       else prefs.videoRotationDeg
-    videoPipeline.updateFrameTransform(
+    multiCameraCoordinator.updateVideoTransform(
       VideoFrameTransform(
         rotationDeg = effectiveRot,
         mirrorHorizontal = prefs.videoMirrorHorizontal,
@@ -463,9 +632,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       )
     flightController.allowExperimentalFlightCommands = prefs.allowExperimentalFlightCommands
     _hoverAssistEnabled.value = prefs.opticalFlowHoverAssistEnabled
-    visionCoordinator.setEnabled(
-      _visionOverlayEnabled.value || _targetSelectionEnabled.value || prefs.opticalFlowHoverAssistEnabled
-    )
+    syncVisionCoordinatorActive()
     automationCoordinator.spinnerRate = prefs.spinnerSpeedRatio
     inputMixer.ownershipManager.applyProfile(
       profile = prefs.stickInputProfile,
@@ -660,11 +827,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       )
       FlightLinkForegroundService.start(getApplication(), desc.displayName)
       flightController.connectProtocol(adapter, config)
-      videoPipeline.attachToProtocol(adapter, transportOverride = selectedVideo) { bitmap, isSynthetic ->
-        if (_visionOverlayEnabled.value || _targetSelectionEnabled.value || _hoverAssistEnabled.value) {
-          visionCoordinator.submitFrame(bitmap, isSynthetic)
-        }
-      }
+      multiCameraCoordinator.attachDroneProtocol(adapter, transportOverride = selectedVideo)
       themeManager.setContextualEffects(
         themeManager.state.value.contextualEffects.copy(flightModeActive = true)
       )
@@ -674,10 +837,11 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
   fun disconnect() {
     stopAllAutomation()
     stopTargetAction()
+    cancelRemoteTargetHandoff()
     clearSelectedTarget()
     viewModelScope.launch {
       val currentTelemetry = telemetry.value
-      val currentVideo = (videoState.value as? VideoStreamState.ActiveFrame)?.metrics
+      val currentVideo = (videoPipeline.streamState.value as? VideoStreamState.ActiveFrame)?.metrics
       activeSessionRowId?.let { id ->
         repository.finishFlightSession(
           sessionId = id,
@@ -692,7 +856,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       _activeCameraIndex.value = 1
       keyboardHoldJob?.cancel()
       keyboardHoldJob = null
-      videoPipeline.detach()
+      multiCameraCoordinator.detachDroneProtocol()
       flightController.disconnect()
       wifiController.releaseBinding()
       FlightLinkForegroundService.stop(getApplication())
@@ -1299,7 +1463,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
     val normRot = ((rotationDeg % 360) + 360) % 360
     val effectiveRot =
       if (videoRotationAuto) _selectedEntry.value.descriptor.defaultAutoRotationDeg else normRot
-    videoPipeline.updateFrameTransform(
+    multiCameraCoordinator.updateVideoTransform(
       VideoFrameTransform(
         rotationDeg = effectiveRot,
         mirrorHorizontal = mirrorHorizontal,
@@ -1391,8 +1555,30 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       inputMixer.neutralizeSource(InputSourceId.VISION_SERVO)
       pushMixedSticks()
     }
-    visionCoordinator.setEnabled(_visionOverlayEnabled.value || _targetSelectionEnabled.value || enabled)
+    syncVisionCoordinatorActive()
     viewModelScope.launch { prefsStore.updateHoverAssistEnabled(enabled) }
+  }
+
+  private fun shouldRunPrimaryVision(): Boolean =
+    _visionOverlayEnabled.value ||
+      _targetSelectionEnabled.value ||
+      _hoverAssistEnabled.value ||
+      _reconstruction3DEnabled.value ||
+      _handoffState.value.isActive
+
+  private fun shouldRunSecondaryVision(): Boolean =
+    _handoffState.value.isActive ||
+      (_dualFeedConcurrentCvEnabled.value &&
+        (multiCameraCoordinator.activeProfile.value.isScoutCamera || multiCameraCoordinator.auxRemoteProfile.value != null) &&
+        multiCameraCoordinator.layoutMode.value != MultiCamLayoutMode.SINGLE_PRIMARY)
+
+  private fun syncVisionCoordinatorActive() {
+    visionCoordinator.setEnabled(shouldRunPrimaryVision())
+    val runSec = shouldRunSecondaryVision()
+    if (runSec) {
+      droneHandoffVisionCoordinator.updateConfidenceThreshold(userPrefs.value.visionConfidenceThreshold)
+    }
+    droneHandoffVisionCoordinator.setEnabled(runSec)
   }
 
   private fun pushMixedSticks() {
@@ -1408,7 +1594,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       !manualStickActive &&
         !atcTouchActive &&
         !automationCoordinator.state.value.gravityActive &&
-        (_activeTargetTask.value != null || _hoverAssistEnabled.value)
+        (_activeTargetTask.value != null || _hoverAssistEnabled.value || _handoffState.value.isActive)
     val autoOverride =
       when {
         automationCoordinator.state.value.spinnerMode != SpinnerMode.NONE -> InputSourceId.SPINNER
@@ -1602,7 +1788,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       clearSelectedTarget()
       stopTargetAction()
     }
-    visionCoordinator.setEnabled(enabled || _targetSelectionEnabled.value || _hoverAssistEnabled.value)
+    syncVisionCoordinatorActive()
     val prefs = userPrefs.value
     viewModelScope.launch {
       prefsStore.updateVisionSettings(
@@ -1626,7 +1812,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       clearSelectedTarget()
       stopTargetAction()
     }
-    visionCoordinator.setEnabled(_visionOverlayEnabled.value || enabled || _hoverAssistEnabled.value)
+    syncVisionCoordinatorActive()
   }
 
   fun selectTargetAtNormalizedPoint(normX: Float, normY: Float): TrackedTarget? {
@@ -1652,11 +1838,29 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
           }
 
     _selectedTargetId.value = chosen?.trackId
+    visionCoordinator.setLockedTargetId(chosen?.trackId)
     return chosen
   }
 
   fun clearSelectedTarget() {
     _selectedTargetId.value = null
+    visionCoordinator.setLockedTargetId(null)
+    visionCoordinator.setTargetScaleLock(null, null)
+  }
+
+  fun adjustProductionTargetScaleLock(scaleRatio: Float?) {
+    val tid = _selectedTargetId.value ?: return
+    if (scaleRatio == null) {
+      visionCoordinator.setTargetScaleLock(tid, null)
+      return
+    }
+    val clamped = scaleRatio.coerceIn(0.55f, 2.0f)
+    visionCoordinator.setTargetScaleLock(tid, clamped)
+    val baseDist = userPrefs.value.visionDefaultMinDistanceM
+    val refinedDist = (baseDist / clamped).coerceIn(1.0f, 8.0f)
+    val nextCfg = _targetActionConfig.value.copy(minTrackingDistanceMeters = refinedDist)
+    _targetActionConfig.value = nextCfg
+    _activeTargetTask.value = _activeTargetTask.value?.copy(config = nextCfg)
   }
 
   fun updateTargetActionConfig(config: TargetActionConfig) {
@@ -1680,6 +1884,7 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
       return
     }
     _selectedTargetId.value = target.trackId
+    visionCoordinator.setLockedTargetId(target.trackId)
     _targetActionConfig.value = config
     val now = System.currentTimeMillis()
     _activeTargetTask.value =
@@ -1709,6 +1914,87 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
         var visionServoActive = false
         while (true) {
           delay(50L)
+          val now = System.currentTimeMillis()
+          val activeCam = multiCameraCoordinator.activeProfile.value
+          val currentVision = visionResult.value
+
+          // 1. Offline Wi-Fi + IMU + Stick EKF Geolocation & 3D Voxel Reconstruction
+          val spatialNeeded =
+            _wifiGeolocationEnabled.value || _reconstruction3DEnabled.value || _handoffState.value.isActive
+          val poseEst =
+            if (spatialNeeded) {
+              val isConn = flightState.value != FlightState.Disconnected
+              val flyingNow = flightState.value == FlightState.Flying || flightState.value == FlightState.TakingOff
+              val wifiSnap = wifiLink.value
+              wifiDroneLocalizer.stepUpdate(
+                droneConnected = isConn,
+                isFlying = flyingNow,
+                cmdRoll = rightStickX,
+                cmdPitch = rightStickY,
+                cmdThrottle = leftStickY,
+                cmdYaw = leftStickX,
+                opticalFlowDxNorm = if (!activeCam.isScoutCamera) (currentVision?.globalFlowDxNorm ?: 0f) else 0f,
+                opticalFlowDyNorm = if (!activeCam.isScoutCamera) (currentVision?.globalFlowDyNorm ?: 0f) else 0f,
+                droneSsidHint = wifiSnap.ssid,
+                droneBssidHint = null,
+                nowMs = now,
+              )
+            } else {
+              wifiDroneLocalizer.poseEstimate.value
+            }
+
+          if (_reconstruction3DEnabled.value || _handoffState.value.isActive) {
+            val activeFrameBmp = (videoState.value as? VideoStreamState.ActiveFrame)?.bitmap
+            val aspect =
+              if (activeFrameBmp != null && activeFrameBmp.height > 0) {
+                activeFrameBmp.width.toFloat() / activeFrameBmp.height.toFloat()
+              } else {
+                16f / 9f
+              }
+            val activeCamPose = computeActiveCameraPose3D(activeCam, poseEst)
+            val remoteAnchors =
+              multiCameraCoordinator.savedRemoteProfiles.value.map { p ->
+                NamedAnchor3D(
+                  id = p.id,
+                  label = p.displayName,
+                  position = Vec3F(p.anchorPose.offsetRightM, p.anchorPose.offsetForwardM, p.anchorPose.offsetUpM),
+                  headingDeg = p.anchorPose.yawOffsetDeg,
+                )
+              }
+            var reconSnap =
+              spatial3DEngine.updateFrame(
+                cameraPose = activeCamPose,
+                dronePose = poseEst,
+                depthMap = currentVision?.depthMap,
+                arSpatialResult = currentVision?.arSpatialResult,
+                targets = currentVision?.trackedTargets.orEmpty(),
+                sourceCameraName = activeCam.displayName,
+                cameraAnchors = remoteAnchors,
+                aspectRatio = aspect,
+              )
+
+            // Cross-view Visual + Wi-Fi Range Fusion when Scout spots the aircraft, or Stereo Ray Intersection
+            val updatedPose =
+              applyCrossViewVisualTriangulation(
+                activeCam = activeCam,
+                activeCamPose = activeCamPose,
+                aspectRatio = aspect,
+                primaryVision = currentVision,
+                secondaryVision = droneHandoffVisionCoordinator.latestResult.value,
+                poseEst = poseEst,
+                nowMs = now,
+              )
+            if (updatedPose != null && _handoffState.value.isActive) {
+              // Refine target geo using stereo cross-camera ray triangulation if both cameras see matching label
+              val stereoGeos =
+                reconSnap.targetGeos.map { tg ->
+                  if (tg.trackId == updatedPose.first) tg.copy(worldPosition = updatedPose.second) else tg
+                }
+              reconSnap = reconSnap.copy(targetGeos = stereoGeos)
+            }
+            _reconstruction3D.value = reconSnap
+          }
+
           val task = _activeTargetTask.value
           val atcTouchActive =
             _atcLeftRuntime.value.activePointerId != null || _atcRightRuntime.value.activePointerId != null
@@ -1727,10 +2013,69 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
             continue
           }
 
+          // 2. Cross-Camera Remote Target Acquisition & Drone Handoff Loop
+          if (_handoffState.value.isActive) {
+            val sig = _handoffState.value.signature
+            if (sig != null && activeCam.isScoutCamera) {
+              _reconstruction3D.value.targetGeos
+                .firstOrNull { it.trackId == sig.sourceTrackId }
+                ?.let { freshGeo -> handoffController.refreshScoutTargetWorldPosition(freshGeo.worldPosition) }
+            }
+            val droneBmp = (multiCameraCoordinator.droneVideoPipeline.streamState.value as? VideoStreamState.ActiveFrame)?.bitmap
+            val nextHandoff =
+              handoffController.update(
+                dronePose = poseEst,
+                clearance = _reconstruction3D.value.clearance,
+                droneVisionResult = droneHandoffVisionCoordinator.latestResult.value,
+                droneBitmap = droneBmp,
+                nowMs = now,
+              )
+            _handoffState.value = nextHandoff
+            if (nextHandoff.phase == RemoteTargetHandoffPhase.HANDOFF_LOCKED) {
+              droneHandoffVisionCoordinator.setEnabled(false)
+              val matchedId = nextHandoff.matchedDroneTrackId
+              selectProductionCameraProfile(CameraSourceProfilesCodec.defaultDroneProfile())
+              if (matchedId != null && sig != null) {
+                val matchedTarget =
+                  droneHandoffVisionCoordinator.latestResult.value?.trackedTargets?.firstOrNull { it.trackId == matchedId }
+                if (matchedTarget != null) {
+                  val desiredAction =
+                    if (flightState.value == FlightState.Flying) TargetActionType.FOLLOW_TARGET
+                    else TargetActionType.TRACK_TARGET
+                  startTargetAction(matchedTarget, desiredAction, _targetActionConfig.value)
+                }
+              }
+              visionServoActive = false
+            } else if (nextHandoff.phase == RemoteTargetHandoffPhase.LOST_TIMEOUT) {
+              droneHandoffVisionCoordinator.setEnabled(false)
+              if (visionServoActive) {
+                inputMixer.neutralizeSource(InputSourceId.VISION_SERVO)
+                visionServoActive = false
+                pushMixedSticks()
+              }
+            } else if (flightState.value == FlightState.Flying) {
+              val g = nextHandoff.guidanceCommand
+              inputMixer.submit(
+                source = InputSourceId.VISION_SERVO,
+                axes =
+                  mapOf(
+                    FlightAxis.ROLL to g.roll,
+                    FlightAxis.PITCH to g.pitch,
+                    FlightAxis.THROTTLE to g.throttle,
+                    FlightAxis.YAW to g.yaw,
+                  ),
+                active = true,
+                staleTimeoutMs = 350L,
+              )
+              visionServoActive = true
+              pushMixedSticks()
+            }
+            continue
+          }
+
           if (task != null) {
-            val targets = visionResult.value?.trackedTargets.orEmpty()
+            val targets = currentVision?.trackedTargets.orEmpty()
             val matched = targets.firstOrNull { it.trackId == task.targetId }
-            val now = System.currentTimeMillis()
             if (matched != null) {
               _activeTargetTask.value = task.copy(lastSeenAtMs = now)
               if (task.action != TargetActionType.TRACK_TARGET && flightState.value == FlightState.Flying) {
@@ -1775,8 +2120,8 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
             val hoverOut =
               hoverController.update(
                 enabled = true,
-                result = visionResult.value,
-                nowMs = System.currentTimeMillis(),
+                result = currentVision,
+                nowMs = now,
               )
             if (hoverOut.active) {
               inputMixer.submit(
@@ -1891,6 +2236,417 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch { prefsStore.updateThermalBlurDegradation(degrade) }
   }
 
+  fun setOledAndDensityOptions(
+    pureBlack: Boolean = userPrefs.value.oledPureBlack,
+    burnInShift: Boolean = userPrefs.value.oledBurnInShift,
+    dimChrome: Boolean = userPrefs.value.oledDimChrome,
+    compactDensity: Boolean = userPrefs.value.uiCompactDensity,
+  ) {
+    themeManager.setContextualEffects(
+      themeManager.state.value.contextualEffects.copy(
+        oledPureBlack = pureBlack,
+        oledBurnInShift = burnInShift,
+        oledDimChrome = dimChrome,
+        densityMode = if (compactDensity) UiDensityMode.COMPACT else UiDensityMode.STANDARD,
+      )
+    )
+    viewModelScope.launch {
+      prefsStore.updateOledAndDensityPrefs(pureBlack, burnInShift, dimChrome, compactDensity)
+    }
+  }
+
+  fun refreshProductionModels() {
+    visionCoordinator.refreshAvailableModels()
+  }
+
+  fun selectProductionVisionModel(spec: VisionModelSpec?) {
+    val preferGpu = userPrefs.value.preferGpuLiteRt
+    visionCoordinator.selectModel(spec, preferGpu)
+    droneHandoffVisionCoordinator.selectModel(spec, preferGpu)
+    spec?.let {
+      viewModelScope.launch { prefsStore.updateProductionVisionPrefs(selectedModelId = it.id) }
+    }
+  }
+
+  fun toggleProductionAuxModel(spec: VisionModelSpec, enabled: Boolean) {
+    val cur = visionBlendConfig.value
+    val nextSlots =
+      if (enabled) {
+        cur.auxiliarySlots.filterNot { it.modelId == spec.id }.take(1) +
+          AuxiliaryModelConfig(modelId = spec.id, enabled = true, weight = 0.75f)
+      } else {
+        cur.auxiliarySlots.filterNot { it.modelId == spec.id }
+      }
+    val nextCfg = cur.copy(enabled = nextSlots.isNotEmpty(), auxiliarySlots = nextSlots)
+    visionCoordinator.setBlendConfig(nextCfg, userPrefs.value.preferGpuLiteRt)
+    viewModelScope.launch {
+      prefsStore.updateProductionVisionPrefs(
+        multiModelEnabled = nextCfg.enabled,
+        auxModelIdsCsv = nextSlots.joinToString(",") { it.modelId },
+      )
+    }
+  }
+
+  fun setProductionBlendMode(mode: MultiModelBlendMode) {
+    val nextCfg = visionBlendConfig.value.copy(blendMode = mode)
+    visionCoordinator.setBlendConfig(nextCfg, userPrefs.value.preferGpuLiteRt)
+    viewModelScope.launch { prefsStore.updateProductionVisionPrefs(blendMode = mode.name) }
+  }
+
+  fun setProductionSlotWeight(modelId: String, weight: Float) {
+    val nextSlots =
+      visionBlendConfig.value.auxiliarySlots.map { slot ->
+        if (slot.modelId == modelId) slot.copy(weight = weight.coerceIn(0.1f, 2.0f)) else slot
+      }
+    val nextCfg = visionBlendConfig.value.copy(auxiliarySlots = nextSlots)
+    visionCoordinator.setBlendConfig(nextCfg, userPrefs.value.preferGpuLiteRt)
+  }
+
+  fun setProductionEnabledTasks(tasks: Set<VisionTaskType>) {
+    visionCoordinator.setEnabledTasks(tasks)
+    viewModelScope.launch {
+      prefsStore.updateProductionVisionPrefs(enabledTasksCsv = tasks.joinToString(",") { it.name })
+    }
+  }
+
+  fun setProductionSlotDelegatePolicy(
+    modelId: String,
+    isPrimary: Boolean,
+    policy: HardwareDelegatePolicy,
+  ) {
+    visionCoordinator.setSlotDelegatePolicy(modelId, isPrimary, policy)
+  }
+
+  fun benchmarkProductionDelegates(frameBudgetMs: Float = visionBlendConfig.value.frameBudgetMs) {
+    if (_isBenchmarkingDelegates.value) return
+    _isBenchmarkingDelegates.value = true
+    visionCoordinator.benchmarkActiveModels(frameBudgetMs) {
+      _isBenchmarkingDelegates.value = false
+    }
+  }
+
+  fun updateProductionOpenVocabPrompt(transform: (OpenVocabPromptConfig) -> OpenVocabPromptConfig) {
+    val modelId = visionCoordinator.activeModelSpec?.id ?: availableVisionModels.value.firstOrNull()?.id ?: return
+    val current = visionOpenVocabConfig.value ?: OpenVocabConfigStore.load(getApplication(), modelId)
+    val updated = transform(current)
+    visionCoordinator.updateOpenVocabPromptConfig(updated)
+    droneHandoffVisionCoordinator.updateOpenVocabPromptConfig(updated)
+  }
+
+  fun setProductionArSpatialEnabled(enabled: Boolean) {
+    visionCoordinator.setArSpatialEnabled(enabled)
+    viewModelScope.launch { prefsStore.updateProductionVisionPrefs(arSpatialAssistEnabled = enabled) }
+  }
+
+  // --- Multi-Camera Feed Switching, Offline Wi-Fi Geolocation, 3D Reconstruction & Cross-Camera Handoff ---
+
+  fun selectProductionCameraProfile(profile: CameraSourceProfile) {
+    val prevKind = multiCameraCoordinator.activeProfile.value.kind
+    multiCameraCoordinator.selectCameraSource(profile)
+    if (prevKind != profile.kind) {
+      visionCoordinator.resetTrackerStateAsync()
+    }
+    syncVisionCoordinatorActive()
+    viewModelScope.launch {
+      prefsStore.updateMultiCamPrefs(
+        activeProfileId = profile.id,
+        layoutMode = multiCameraCoordinator.layoutMode.value.name,
+      )
+    }
+  }
+
+  fun setMultiCamLayoutMode(mode: MultiCamLayoutMode) {
+    multiCameraCoordinator.setLayoutMode(mode)
+    viewModelScope.launch { prefsStore.updateMultiCamPrefs(layoutMode = mode.name) }
+  }
+
+  fun setMultiCamBlendAlpha(alpha: Float) {
+    multiCameraCoordinator.setBlendAlpha(alpha)
+  }
+
+  fun swapMultiCamPrimaryAndPip() {
+    multiCameraCoordinator.swapPrimaryAndPip()
+    viewModelScope.launch { prefsStore.updateMultiCamPrefs(layoutMode = multiCameraCoordinator.layoutMode.value.name) }
+  }
+
+  fun refreshDetectedPhoneCameras() {
+    multiCameraCoordinator.refreshPhoneCameras()
+  }
+
+  fun saveRemoteCameraProfile(profile: CameraSourceProfile, selectAfterSave: Boolean = true) {
+    val json = multiCameraCoordinator.addOrUpdateRemoteProfile(profile)
+    syncRemoteAnchorsToLocalizer()
+    if (selectAfterSave) {
+      selectProductionCameraProfile(profile)
+    }
+    viewModelScope.launch { prefsStore.updateMultiCamPrefs(remoteProfilesJson = json) }
+  }
+
+  fun removeRemoteCameraProfile(profileId: String) {
+    val json = multiCameraCoordinator.removeRemoteProfile(profileId)
+    syncRemoteAnchorsToLocalizer()
+    viewModelScope.launch { prefsStore.updateMultiCamPrefs(remoteProfilesJson = json) }
+  }
+
+  private fun syncRemoteAnchorsToLocalizer() {
+    val anchors =
+      multiCameraCoordinator.savedRemoteProfiles.value.map { p ->
+        NamedAnchor3D(
+          id = p.id,
+          label = p.displayName,
+          position = Vec3F(p.anchorPose.offsetRightM, p.anchorPose.offsetForwardM, p.anchorPose.offsetUpM),
+          headingDeg = p.anchorPose.yawOffsetDeg,
+        ) to p.bssidOrSsidHint
+      }
+    wifiDroneLocalizer.updateRemoteCameraAnchors(anchors)
+  }
+
+  fun setWifiGeolocationEnabled(enabled: Boolean) {
+    _wifiGeolocationEnabled.value = enabled
+    wifiDroneLocalizer.setEnabled(enabled || _reconstruction3DEnabled.value)
+    viewModelScope.launch { prefsStore.updateSpatialGeolocationPrefs(wifiGeoEnabled = enabled) }
+  }
+
+  fun setReconstruction3DEnabled(enabled: Boolean) {
+    _reconstruction3DEnabled.value = enabled
+    if (enabled && !arSpatialAssistEnabled.value) {
+      setProductionArSpatialEnabled(true)
+    }
+    wifiDroneLocalizer.setEnabled(_wifiGeolocationEnabled.value || enabled)
+    syncVisionCoordinatorActive()
+    viewModelScope.launch { prefsStore.updateSpatialGeolocationPrefs(reconstruction3DEnabled = enabled) }
+  }
+
+  fun setSpatialRadarVisible(visible: Boolean) {
+    _spatialRadarVisible.value = visible
+    viewModelScope.launch { prefsStore.updateSpatialGeolocationPrefs(spatialRadarVisible = visible) }
+  }
+
+  fun startLanCameraDiscovery() = multiCameraCoordinator.startLanDiscovery()
+
+  fun stopLanCameraDiscovery() = multiCameraCoordinator.stopLanDiscovery()
+
+  fun addDiscoveredLanCamera(discovered: DiscoveredLanCamera, selectAfterSave: Boolean = true) {
+    val profile =
+      CameraSourceProfile(
+        id = discovered.id,
+        displayName = discovered.displayName,
+        kind = CameraFeedKind.REMOTE_IP_WIFI,
+        remoteUrl = discovered.streamUrl,
+        protocolHint = discovered.protocolHint,
+        anchorPose = CameraAnchorPose3D(offsetRightM = 0f, offsetForwardM = 2.5f, offsetUpM = 2.0f, yawOffsetDeg = 0f, pitchDeg = -8f),
+      )
+    saveRemoteCameraProfile(profile, selectAfterSave = selectAfterSave)
+  }
+
+  fun selectAuxRemoteProfile(profile: CameraSourceProfile?) {
+    multiCameraCoordinator.setAuxRemoteCamera(profile)
+    syncVisionCoordinatorActive()
+  }
+
+  fun setDualFeedConcurrentCvEnabled(enabled: Boolean) {
+    _dualFeedConcurrentCvEnabled.value = enabled
+    syncVisionCoordinatorActive()
+    viewModelScope.launch { prefsStore.updateMultiCamPrefs(dualFeedConcurrentCvEnabled = enabled) }
+  }
+
+  fun calibrateWifiRangingAtDistance(knownDistanceM: Float): Boolean {
+    val result = wifiDroneLocalizer.calibrateAtKnownDistance(knownDistanceM) ?: return false
+    viewModelScope.launch {
+      prefsStore.updateSpatialGeolocationPrefs(
+        wifiCalOffsetDb = result.first,
+        wifiPathLossExponent = result.second,
+      )
+    }
+    return true
+  }
+
+  fun setWifiPathLossEnvironment(outdoor: Boolean) {
+    val exp = if (outdoor) 2.25f else 2.85f
+    wifiDroneLocalizer.configureCalibration(wifiDronePose.value.calOffsetDb, exp)
+    viewModelScope.launch { prefsStore.updateSpatialGeolocationPrefs(wifiPathLossExponent = exp) }
+  }
+
+  fun resetSpatialGeolocationOrigin() {
+    wifiDroneLocalizer.resetOrigin()
+    spatial3DEngine.reset()
+    _reconstruction3D.value = Reconstruction3DSnapshot()
+  }
+
+  private fun applyCrossViewVisualTriangulation(
+    activeCam: CameraSourceProfile,
+    activeCamPose: CameraPose3D,
+    aspectRatio: Float,
+    primaryVision: VisionFrameResult?,
+    secondaryVision: VisionFrameResult?,
+    poseEst: WifiDronePoseEstimate,
+    nowMs: Long,
+  ): Pair<Int, Vec3F>? {
+    // 1. If a Scout camera spots an aircraft-like detection and Wi-Fi range is known, intersect visual ray with RF circle
+    if (activeCam.isScoutCamera && _wifiGeolocationEnabled.value && primaryVision != null) {
+      val droneSpot =
+        primaryVision.trackedTargets.firstOrNull { t ->
+          !t.isOccludedPredicted &&
+            listOf("drone", "quadcopter", "uav", "airplane", "helicopter").any { kw ->
+              t.label.contains(kw, ignoreCase = true)
+            }
+        }
+      val rfRange = poseEst.rttDistanceMeters ?: poseEst.estimatedRangeFromPhoneM
+      if (droneSpot != null && rfRange != null) {
+        val targetRay =
+          spatial3DEngine.unprojectNormalizedPoint(
+            cameraPose = activeCamPose,
+            normX = droneSpot.boxNormalized.centerX(),
+            normY = droneSpot.boxNormalized.centerY(),
+            rangeMeters = rfRange,
+            aspectRatio = aspectRatio,
+          )
+        val rayYaw = WifiRangingMath.bearingDeg(activeCamPose.position, targetRay)
+        val circleAnchor =
+          if (activeCam.kind == CameraFeedKind.REMOTE_IP_WIFI) poseEst.phoneObserverPos
+          else activeCamPose.position
+        WifiRangingMath.intersectRayWithRangeCircle2D(
+          rayOrigin = activeCamPose.position,
+          rayYawDeg = rayYaw,
+          anchorOrigin = circleAnchor,
+          rangeMeters = rfRange,
+          priorX = poseEst.position.x,
+          priorY = poseEst.position.y,
+        )?.let { fixXy ->
+          wifiDroneLocalizer.assimilateVisualTriangulationFix(
+            worldPos = fixXy.copy(z = targetRay.z.coerceIn(0.4f, 20f)),
+            sigmaMeters = if (poseEst.rttDistanceMeters != null) 0.55f else 1.25f,
+            nowMs = nowMs,
+          )
+        }
+      }
+    }
+
+    // 2. If both Primary & Secondary cameras run CV simultaneously, triangulate shared targets in 3D
+    val secTargets = secondaryVision?.trackedTargets.orEmpty()
+    val priTargets = primaryVision?.trackedTargets.orEmpty()
+    if (secTargets.isEmpty() || priTargets.isEmpty()) return null
+
+    val secCamPose =
+      if (activeCam.isScoutCamera) {
+        computeActiveCameraPose3D(CameraSourceProfilesCodec.defaultDroneProfile(), poseEst)
+      } else {
+        multiCameraCoordinator.auxRemoteProfile.value?.let { computeActiveCameraPose3D(it, poseEst) }
+      } ?: return null
+
+    for (pt in priTargets) {
+      if (pt.isOccludedPredicted) continue
+      val match =
+        secTargets.firstOrNull { st ->
+          !st.isOccludedPredicted &&
+            (st.label.equals(pt.label, ignoreCase = true) || st.classId == pt.classId)
+        } ?: continue
+      val tri3d =
+        spatial3DEngine.triangulateCrossCameraTarget(
+          camAPose = activeCamPose,
+          normXA = pt.boxNormalized.centerX(),
+          normYA = pt.boxNormalized.centerY(),
+          camBPose = secCamPose,
+          normXB = match.boxNormalized.centerX(),
+          normYB = match.boxNormalized.centerY(),
+          aspectRatioA = aspectRatio,
+        ) ?: continue
+      return pt.trackId to tri3d
+    }
+    return null
+  }
+
+  fun startRemoteTargetHandoff(target: TrackedTarget) {
+    val activeCam = multiCameraCoordinator.activeProfile.value
+    if (!activeCam.isScoutCamera) return
+    stopTargetAction()
+    if (!_wifiGeolocationEnabled.value) {
+      setWifiGeolocationEnabled(true)
+    }
+    if (!_reconstruction3DEnabled.value) {
+      setReconstruction3DEnabled(true)
+    }
+    val poseEst = wifiDroneLocalizer.poseEstimate.value
+    val activeBmp = (videoState.value as? VideoStreamState.ActiveFrame)?.bitmap
+    val existingGeo = _reconstruction3D.value.targetGeos.firstOrNull { it.trackId == target.trackId }
+    val worldPos =
+      existingGeo?.worldPosition
+        ?: spatial3DEngine.unprojectTarget3D(
+          target = target,
+          cameraPose = computeActiveCameraPose3D(activeCam, poseEst),
+          dronePosition = poseEst.position,
+          droneHeadingDeg = poseEst.headingDeg,
+          depthMap = visionResult.value?.depthMap,
+          sourceCameraName = activeCam.displayName,
+        ).worldPosition
+
+    droneHandoffVisionCoordinator.updateConfidenceThreshold(userPrefs.value.visionConfidenceThreshold)
+    droneHandoffVisionCoordinator.setEnabled(true)
+    _handoffState.value =
+      handoffController.beginHandoff(
+        scoutTarget = target,
+        scoutBitmap = activeBmp,
+        scoutTargetWorldPos = worldPos,
+        scoutSourceId = activeCam.id,
+        scoutSourceName = activeCam.displayName,
+        standoffDistanceM = _targetActionConfig.value.minTrackingDistanceMeters,
+        maxStickAuthority = _targetActionConfig.value.maxTrackingAuthority,
+      )
+    syncVisionCoordinatorActive()
+    AutopilotLog.info(
+      SubsystemTag.VISION,
+      "Started cross-camera handoff for #${target.trackId} ${target.label} from ${activeCam.displayName}",
+    )
+  }
+
+  fun cancelRemoteTargetHandoff() {
+    droneHandoffVisionCoordinator.setEnabled(false)
+    if (_handoffState.value.phase != RemoteTargetHandoffPhase.IDLE) {
+      _handoffState.value = handoffController.cancel()
+      inputMixer.neutralizeSource(InputSourceId.VISION_SERVO)
+      pushMixedSticks()
+      syncVisionCoordinatorActive()
+    }
+  }
+
+  fun targetGeoForId(trackId: Int): TargetGeo3D? =
+    _reconstruction3D.value.targetGeos.firstOrNull { it.trackId == trackId }
+
+  private fun computeActiveCameraPose3D(
+    profile: CameraSourceProfile,
+    dronePose: WifiDronePoseEstimate,
+  ): CameraPose3D =
+    when (profile.kind) {
+      CameraFeedKind.DRONE_ONBOARD ->
+        CameraPose3D(
+          position = dronePose.position,
+          yawDeg = dronePose.headingDeg,
+          pitchDeg = -8f + cameraTiltStep.value * 4f,
+          fovHorizontalDeg = profile.fovHorizontalDeg,
+        )
+      CameraFeedKind.PHONE_REAR ->
+        CameraPose3D(
+          position = dronePose.phoneObserverPos,
+          yawDeg = dronePose.phoneHeadingDeg,
+          pitchDeg = -4f,
+          fovHorizontalDeg = profile.fovHorizontalDeg,
+        )
+      CameraFeedKind.PHONE_FRONT ->
+        CameraPose3D(
+          position = dronePose.phoneObserverPos,
+          yawDeg = dronePose.phoneHeadingDeg + 180f,
+          pitchDeg = 0f,
+          fovHorizontalDeg = profile.fovHorizontalDeg,
+        )
+      CameraFeedKind.REMOTE_IP_WIFI ->
+        CameraPose3D(
+          position = Vec3F(profile.anchorPose.offsetRightM, profile.anchorPose.offsetForwardM, profile.anchorPose.offsetUpM),
+          yawDeg = profile.anchorPose.yawOffsetDeg,
+          pitchDeg = profile.anchorPose.pitchDeg,
+          fovHorizontalDeg = profile.fovHorizontalDeg,
+        )
+    }
+
   fun activeCapabilities(): DroneCapabilities = _selectedEntry.value.capabilities
 
   fun availableTargetActions(): List<TargetActionAvailability> =
@@ -1931,7 +2687,9 @@ class AutopilotViewModel(application: Application) : AndroidViewModel(applicatio
     automationCoordinator.stopAll()
     keyboardHoldJob?.cancel()
     trackingLoopJob?.cancel()
-    videoPipeline.detach()
+    multiCameraCoordinator.close()
+    wifiDroneLocalizer.close()
+    droneHandoffVisionCoordinator.close()
     visionCoordinator.close()
     wifiController.releaseBinding()
     FlightLinkForegroundService.stop(getApplication())

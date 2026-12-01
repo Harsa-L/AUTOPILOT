@@ -1493,6 +1493,7 @@ fun SettingsAppearanceScreen(
 ) {
   val theme = LocalResolvedTheme.current
   val themeState by viewModel.themeState.collectAsStateWithLifecycle()
+  val prefs by viewModel.userPrefs.collectAsStateWithLifecycle()
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -1504,7 +1505,7 @@ fun SettingsAppearanceScreen(
     LazyColumn(
       modifier = Modifier.fillMaxSize().padding(innerPadding),
       contentPadding = PaddingValues(16.dp),
-      verticalArrangement = Arrangement.spacedBy(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       item {
@@ -1551,6 +1552,80 @@ fun SettingsAppearanceScreen(
               checked = themeState.contextualEffects.thermalDegradeBlur,
               onCheckedChange = { viewModel.setThermalDegradeBlur(it) },
               modifier = Modifier.testTag("thermal_degrade_switch"),
+            )
+          }
+        }
+      }
+
+      item {
+        AutopilotCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+          Text(
+            text = "OLED Display & Compact Sizing",
+            style = MaterialTheme.typography.titleMedium,
+            color = theme.colors.textPrimary,
+          )
+          Spacer(Modifier.height(8.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+              Text("True Black #000000 OLED Canvas", style = MaterialTheme.typography.bodyMedium, color = theme.colors.textPrimary)
+              Text("Turns off OLED pixels on dark canvases to save battery & cut glare", style = MaterialTheme.typography.bodySmall, color = theme.colors.textSecondary)
+            }
+            Switch(
+              checked = prefs.oledPureBlack,
+              onCheckedChange = { viewModel.setOledAndDensityOptions(pureBlack = it) },
+              modifier = Modifier.testTag("oled_pure_black_switch"),
+            )
+          }
+          Spacer(Modifier.height(6.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+              Text("OLED Burn-In Micro-Shift", style = MaterialTheme.typography.bodyMedium, color = theme.colors.textPrimary)
+              Text("Subtly orbits HUD overlays by ±1 px every 45s in dark mode", style = MaterialTheme.typography.bodySmall, color = theme.colors.textSecondary)
+            }
+            Switch(
+              checked = prefs.oledBurnInShift,
+              onCheckedChange = { viewModel.setOledAndDensityOptions(burnInShift = it) },
+              modifier = Modifier.testTag("oled_burn_in_switch"),
+            )
+          }
+          Spacer(Modifier.height(6.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+              Text("Dim OLED Chrome & Borders", style = MaterialTheme.typography.bodyMedium, color = theme.colors.textPrimary)
+              Text("Reduces hairline border intensity for night/FPV visibility", style = MaterialTheme.typography.bodySmall, color = theme.colors.textSecondary)
+            }
+            Switch(
+              checked = prefs.oledDimChrome,
+              onCheckedChange = { viewModel.setOledAndDensityOptions(dimChrome = it) },
+              modifier = Modifier.testTag("oled_dim_chrome_switch"),
+            )
+          }
+          Spacer(Modifier.height(6.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+              Text("Compact Control Sizing", style = MaterialTheme.typography.bodyMedium, color = theme.colors.textPrimary)
+              Text("Tighter buttons, cards & stick pads while keeping 48dp touch targets", style = MaterialTheme.typography.bodySmall, color = theme.colors.textSecondary)
+            }
+            Switch(
+              checked = prefs.uiCompactDensity,
+              onCheckedChange = { viewModel.setOledAndDensityOptions(compactDensity = it) },
+              modifier = Modifier.testTag("compact_density_switch"),
             )
           }
         }
@@ -1745,15 +1820,15 @@ private fun SettingsNavRow(
     border = BorderStroke(1.dp, theme.colors.borderSubtle),
   ) {
     Row(
-      modifier = Modifier.padding(16.dp),
+      modifier = Modifier.padding(12.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Icon(
         imageVector = icon,
         contentDescription = null,
         tint = theme.colors.accent,
-        modifier = Modifier.size(22.dp),
+        modifier = Modifier.size(20.dp),
       )
       Column(modifier = Modifier.weight(1f)) {
         Text(

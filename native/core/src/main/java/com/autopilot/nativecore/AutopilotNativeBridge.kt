@@ -218,6 +218,8 @@ object AutopilotNativeBridge {
 
   external fun nativeCreateDegraderEngine(): Long
 
+  external fun nativeResetDegraderEngine(handle: Long)
+
   external fun nativeDestroyDegraderEngine(handle: Long)
 
   external fun nativeDegradeYuv420(

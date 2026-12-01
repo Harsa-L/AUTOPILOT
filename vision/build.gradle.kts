@@ -1,5 +1,6 @@
 plugins {
   alias(libs.plugins.android.library)
+  alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -22,7 +23,10 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.kotlinx.serialization.json)
   implementation(libs.litert)
   implementation(libs.litert.gpu)
+  implementation(libs.opencv)
+  implementation(libs.arcore)
   testImplementation(libs.junit)
 }

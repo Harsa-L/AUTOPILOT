@@ -79,6 +79,11 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  packaging {
+    jniLibs {
+      pickFirsts += "lib/**/libc++_shared.so"
+    }
+  }
 }
 
 secrets {
@@ -99,6 +104,9 @@ dependencies {
   implementation(project(":video"))
   implementation(project(":vision"))
   implementation(project(":vision-benchmark"))
+  implementation(project(":pt-converter"))
+  implementation(libs.opencv)
+  implementation(libs.arcore)
 
   implementation(enforcedPlatform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)

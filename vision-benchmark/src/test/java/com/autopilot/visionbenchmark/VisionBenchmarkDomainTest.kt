@@ -8,20 +8,29 @@ import org.junit.Test
 class VisionBenchmarkDomainTest {
 
   @Test
-  fun `built-in profiles contain all 8 required presets and reference drone disclaimer`() {
+  fun `built-in profiles contain all 9 toy-drone presets and reference drone disclaimer`() {
     val ids = BuiltInDegradationProfiles.all.map { it.id }
     assertTrue(ids.contains("reference_drone"))
-    assertTrue(ids.contains("low_quality"))
-    assertTrue(ids.contains("very_low_quality"))
+    assertTrue(ids.contains("jieli_yl3"))
+    assertTrue(ids.contains("cooingdv_rtsp"))
+    assertTrue(ids.contains("lewei_visuo"))
     assertTrue(ids.contains("severe_compression"))
     assertTrue(ids.contains("unstable_transmission"))
     assertTrue(ids.contains("poor_lighting"))
     assertTrue(ids.contains("motion_blur"))
     assertTrue(ids.contains("custom"))
-    assertEquals(8, BuiltInDegradationProfiles.all.size)
+    assertEquals(9, BuiltInDegradationProfiles.all.size)
 
     val ref = BuiltInDegradationProfiles.all.first { it.id == "reference_drone" }
     assertTrue(ref.notes.contains("not measured from a physical drone", ignoreCase = true))
+    assertTrue(ref.config.lensDistortion > 0f)
+    assertTrue(ref.config.rollingShutterWobble > 0f)
+    assertTrue(ref.config.sliceCorruptionPct > 0f)
+
+    val jieli = BuiltInDegradationProfiles.all.first { it.id == "jieli_yl3" }
+    assertEquals(ResolutionPreset.RES_QVGA, jieli.config.resolutionPreset)
+    assertTrue(jieli.config.colorCastWarmth > 0f)
+    assertTrue(jieli.config.sensorBandingStrength > 0f)
   }
 
   @Test

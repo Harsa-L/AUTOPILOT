@@ -76,6 +76,25 @@ data class AutopilotUserPrefs(
   val opticalFlowHoverAssistEnabled: Boolean = false,
   val hudLayoutPortraitJson: String = "",
   val hudLayoutLandscapeJson: String = "",
+  val oledPureBlack: Boolean = false,
+  val oledBurnInShift: Boolean = true,
+  val oledDimChrome: Boolean = false,
+  val uiCompactDensity: Boolean = true,
+  val arSpatialAssistEnabled: Boolean = false,
+  val visionSelectedModelId: String = "",
+  val visionMultiModelEnabled: Boolean = false,
+  val visionBlendMode: String = "COMPOSITE_TASKS",
+  val visionAuxModelIdsCsv: String = "",
+  val visionEnabledTasksCsv: String = "",
+  val activeCameraProfileId: String = "drone_onboard",
+  val multiCamLayoutMode: String = "SINGLE_PRIMARY",
+  val remoteCameraProfilesJson: String = "",
+  val dualFeedConcurrentCvEnabled: Boolean = false,
+  val wifiGeolocationEnabled: Boolean = false,
+  val reconstruction3DEnabled: Boolean = false,
+  val spatialRadarVisible: Boolean = true,
+  val wifiCalOffsetDb: Float = 0f,
+  val wifiPathLossExponent: Float = 2.65f,
 )
 
 class UserPreferencesStore(private val context: Context) {
@@ -135,6 +154,25 @@ class UserPreferencesStore(private val context: Context) {
     val OPTICAL_FLOW_HOVER_ASSIST = booleanPreferencesKey("optical_flow_hover_assist")
     val HUD_LAYOUT_PORTRAIT_JSON = stringPreferencesKey("hud_layout_portrait_json")
     val HUD_LAYOUT_LANDSCAPE_JSON = stringPreferencesKey("hud_layout_landscape_json")
+    val OLED_PURE_BLACK = booleanPreferencesKey("oled_pure_black")
+    val OLED_BURN_IN_SHIFT = booleanPreferencesKey("oled_burn_in_shift")
+    val OLED_DIM_CHROME = booleanPreferencesKey("oled_dim_chrome")
+    val UI_COMPACT_DENSITY = booleanPreferencesKey("ui_compact_density")
+    val AR_SPATIAL_ASSIST = booleanPreferencesKey("ar_spatial_assist")
+    val VISION_SELECTED_MODEL_ID = stringPreferencesKey("vision_selected_model_id")
+    val VISION_MULTI_MODEL_ENABLED = booleanPreferencesKey("vision_multi_model_enabled")
+    val VISION_BLEND_MODE = stringPreferencesKey("vision_blend_mode")
+    val VISION_AUX_MODEL_IDS_CSV = stringPreferencesKey("vision_aux_model_ids_csv")
+    val VISION_ENABLED_TASKS_CSV = stringPreferencesKey("vision_enabled_tasks_csv")
+    val ACTIVE_CAMERA_PROFILE_ID = stringPreferencesKey("active_camera_profile_id")
+    val MULTI_CAM_LAYOUT_MODE = stringPreferencesKey("multi_cam_layout_mode")
+    val REMOTE_CAMERA_PROFILES_JSON = stringPreferencesKey("remote_camera_profiles_json")
+    val DUAL_FEED_CONCURRENT_CV = booleanPreferencesKey("dual_feed_concurrent_cv")
+    val WIFI_GEOLOCATION_ENABLED = booleanPreferencesKey("wifi_geolocation_enabled")
+    val RECONSTRUCTION_3D_ENABLED = booleanPreferencesKey("reconstruction_3d_enabled")
+    val SPATIAL_RADAR_VISIBLE = booleanPreferencesKey("spatial_radar_visible")
+    val WIFI_CAL_OFFSET_DB = floatPreferencesKey("wifi_cal_offset_db")
+    val WIFI_PATH_LOSS_EXP = floatPreferencesKey("wifi_path_loss_exp")
   }
 
   val preferences: Flow<AutopilotUserPrefs> =
@@ -215,6 +253,25 @@ class UserPreferencesStore(private val context: Context) {
         opticalFlowHoverAssistEnabled = prefs[Keys.OPTICAL_FLOW_HOVER_ASSIST] ?: false,
         hudLayoutPortraitJson = prefs[Keys.HUD_LAYOUT_PORTRAIT_JSON] ?: "",
         hudLayoutLandscapeJson = prefs[Keys.HUD_LAYOUT_LANDSCAPE_JSON] ?: "",
+        oledPureBlack = prefs[Keys.OLED_PURE_BLACK] ?: false,
+        oledBurnInShift = prefs[Keys.OLED_BURN_IN_SHIFT] ?: true,
+        oledDimChrome = prefs[Keys.OLED_DIM_CHROME] ?: false,
+        uiCompactDensity = prefs[Keys.UI_COMPACT_DENSITY] ?: true,
+        arSpatialAssistEnabled = prefs[Keys.AR_SPATIAL_ASSIST] ?: false,
+        visionSelectedModelId = prefs[Keys.VISION_SELECTED_MODEL_ID] ?: "",
+        visionMultiModelEnabled = prefs[Keys.VISION_MULTI_MODEL_ENABLED] ?: false,
+        visionBlendMode = prefs[Keys.VISION_BLEND_MODE] ?: "COMPOSITE_TASKS",
+        visionAuxModelIdsCsv = prefs[Keys.VISION_AUX_MODEL_IDS_CSV] ?: "",
+        visionEnabledTasksCsv = prefs[Keys.VISION_ENABLED_TASKS_CSV] ?: "",
+        activeCameraProfileId = prefs[Keys.ACTIVE_CAMERA_PROFILE_ID] ?: "drone_onboard",
+        multiCamLayoutMode = prefs[Keys.MULTI_CAM_LAYOUT_MODE] ?: "SINGLE_PRIMARY",
+        remoteCameraProfilesJson = prefs[Keys.REMOTE_CAMERA_PROFILES_JSON] ?: "",
+        dualFeedConcurrentCvEnabled = prefs[Keys.DUAL_FEED_CONCURRENT_CV] ?: false,
+        wifiGeolocationEnabled = prefs[Keys.WIFI_GEOLOCATION_ENABLED] ?: false,
+        reconstruction3DEnabled = prefs[Keys.RECONSTRUCTION_3D_ENABLED] ?: false,
+        spatialRadarVisible = prefs[Keys.SPATIAL_RADAR_VISIBLE] ?: true,
+        wifiCalOffsetDb = prefs[Keys.WIFI_CAL_OFFSET_DB] ?: 0f,
+        wifiPathLossExponent = prefs[Keys.WIFI_PATH_LOSS_EXP] ?: 2.65f,
       )
     }
 
@@ -383,6 +440,68 @@ class UserPreferencesStore(private val context: Context) {
     context.autopilotPrefsDataStore.edit { prefs ->
       prefs[Keys.HUD_LAYOUT_PORTRAIT_JSON] = portraitJson
       prefs[Keys.HUD_LAYOUT_LANDSCAPE_JSON] = landscapeJson
+    }
+  }
+
+  suspend fun updateOledAndDensityPrefs(
+    pureBlack: Boolean,
+    burnInShift: Boolean,
+    dimChrome: Boolean,
+    compactDensity: Boolean,
+  ) {
+    context.autopilotPrefsDataStore.edit { prefs ->
+      prefs[Keys.OLED_PURE_BLACK] = pureBlack
+      prefs[Keys.OLED_BURN_IN_SHIFT] = burnInShift
+      prefs[Keys.OLED_DIM_CHROME] = dimChrome
+      prefs[Keys.UI_COMPACT_DENSITY] = compactDensity
+    }
+  }
+
+  suspend fun updateProductionVisionPrefs(
+    selectedModelId: String? = null,
+    multiModelEnabled: Boolean? = null,
+    blendMode: String? = null,
+    auxModelIdsCsv: String? = null,
+    enabledTasksCsv: String? = null,
+    arSpatialAssistEnabled: Boolean? = null,
+  ) {
+    context.autopilotPrefsDataStore.edit { prefs ->
+      selectedModelId?.let { prefs[Keys.VISION_SELECTED_MODEL_ID] = it }
+      multiModelEnabled?.let { prefs[Keys.VISION_MULTI_MODEL_ENABLED] = it }
+      blendMode?.let { prefs[Keys.VISION_BLEND_MODE] = it }
+      auxModelIdsCsv?.let { prefs[Keys.VISION_AUX_MODEL_IDS_CSV] = it }
+      enabledTasksCsv?.let { prefs[Keys.VISION_ENABLED_TASKS_CSV] = it }
+      arSpatialAssistEnabled?.let { prefs[Keys.AR_SPATIAL_ASSIST] = it }
+    }
+  }
+
+  suspend fun updateMultiCamPrefs(
+    activeProfileId: String? = null,
+    layoutMode: String? = null,
+    remoteProfilesJson: String? = null,
+    dualFeedConcurrentCvEnabled: Boolean? = null,
+  ) {
+    context.autopilotPrefsDataStore.edit { prefs ->
+      activeProfileId?.let { prefs[Keys.ACTIVE_CAMERA_PROFILE_ID] = it }
+      layoutMode?.let { prefs[Keys.MULTI_CAM_LAYOUT_MODE] = it }
+      remoteProfilesJson?.let { prefs[Keys.REMOTE_CAMERA_PROFILES_JSON] = it }
+      dualFeedConcurrentCvEnabled?.let { prefs[Keys.DUAL_FEED_CONCURRENT_CV] = it }
+    }
+  }
+
+  suspend fun updateSpatialGeolocationPrefs(
+    wifiGeoEnabled: Boolean? = null,
+    reconstruction3DEnabled: Boolean? = null,
+    spatialRadarVisible: Boolean? = null,
+    wifiCalOffsetDb: Float? = null,
+    wifiPathLossExponent: Float? = null,
+  ) {
+    context.autopilotPrefsDataStore.edit { prefs ->
+      wifiGeoEnabled?.let { prefs[Keys.WIFI_GEOLOCATION_ENABLED] = it }
+      reconstruction3DEnabled?.let { prefs[Keys.RECONSTRUCTION_3D_ENABLED] = it }
+      spatialRadarVisible?.let { prefs[Keys.SPATIAL_RADAR_VISIBLE] = it }
+      wifiCalOffsetDb?.let { prefs[Keys.WIFI_CAL_OFFSET_DB] = it.coerceIn(-25f, 25f) }
+      wifiPathLossExponent?.let { prefs[Keys.WIFI_PATH_LOSS_EXP] = it.coerceIn(1.8f, 4.0f) }
     }
   }
 }

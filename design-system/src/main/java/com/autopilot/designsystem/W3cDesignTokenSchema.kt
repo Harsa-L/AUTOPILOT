@@ -180,7 +180,58 @@ object BuiltInThemeDocuments {
         ),
     )
 
-  val allPresets: List<W3cThemeDocument> = listOf(minimalLight, cockpitDark, daylightHighContrast)
+  val oledTrueBlack =
+    W3cThemeDocument(
+      id = "oled_true_black",
+      name = "OLED True Black",
+      appearance = "dark",
+      tokens =
+        mapOf(
+          "color.canvas" to W3cTokenLeaf("#000000", "color", "Zero-luminance OLED black canvas"),
+          "color.surface" to W3cTokenLeaf("#05070A", "color", "Near-black OLED panel surface"),
+          "color.surfaceElevated" to W3cTokenLeaf("#0B1017", "color", "Elevated OLED control card"),
+          "color.surfaceGlass" to W3cTokenLeaf("#C4000000", "color", "OLED pure-black HUD backdrop"),
+          "color.textPrimary" to W3cTokenLeaf("#E2E8F0", "color"),
+          "color.textSecondary" to W3cTokenLeaf("#8494A7", "color"),
+          "color.accent" to W3cTokenLeaf("#29D3E8", "color"),
+          "color.onAccent" to W3cTokenLeaf("#001014", "color"),
+          "color.borderSubtle" to W3cTokenLeaf("#19222E", "color"),
+          "color.statusNominal" to W3cTokenLeaf("#2FE09B", "color"),
+          "color.statusWarning" to W3cTokenLeaf("#E6A345", "color"),
+          "color.statusEmergency" to W3cTokenLeaf("#F05858", "color"),
+          "color.statusInfo" to W3cTokenLeaf("#29D3E8", "color"),
+          "component.cardRadius" to W3cTokenLeaf("12dp", "dimension"),
+          "component.hudAlpha" to W3cTokenLeaf("0.74", "number"),
+        ),
+    )
+
+  val oledNightAmber =
+    W3cThemeDocument(
+      id = "oled_night_amber",
+      name = "OLED Night Amber",
+      appearance = "dark",
+      tokens =
+        mapOf(
+          "color.canvas" to W3cTokenLeaf("#000000", "color", "True black night-ops OLED canvas"),
+          "color.surface" to W3cTokenLeaf("#060504", "color", "Warm-dark OLED surface"),
+          "color.surfaceElevated" to W3cTokenLeaf("#100D09", "color", "Warm-dark elevated surface"),
+          "color.surfaceGlass" to W3cTokenLeaf("#C4000000", "color", "OLED night glass backdrop"),
+          "color.textPrimary" to W3cTokenLeaf("#F3E5D0", "color"),
+          "color.textSecondary" to W3cTokenLeaf("#A69076", "color"),
+          "color.accent" to W3cTokenLeaf("#FF9E3D", "color"),
+          "color.onAccent" to W3cTokenLeaf("#1A0D00", "color"),
+          "color.borderSubtle" to W3cTokenLeaf("#282016", "color"),
+          "color.statusNominal" to W3cTokenLeaf("#FFB347", "color"),
+          "color.statusWarning" to W3cTokenLeaf("#FF8A2B", "color"),
+          "color.statusEmergency" to W3cTokenLeaf("#E64A4A", "color"),
+          "color.statusInfo" to W3cTokenLeaf("#FF9E3D", "color"),
+          "component.cardRadius" to W3cTokenLeaf("12dp", "dimension"),
+          "component.hudAlpha" to W3cTokenLeaf("0.72", "number"),
+        ),
+    )
+
+  val allPresets: List<W3cThemeDocument> =
+    listOf(minimalLight, cockpitDark, daylightHighContrast, oledTrueBlack, oledNightAmber)
 }
 
 object ThemeCascadeResolver {
@@ -224,35 +275,80 @@ object ThemeCascadeResolver {
     fun floatOf(key: String, fallback: Float): Float =
       merged[key]?.value?.toFloatOrNull() ?: fallback
 
+    val forcePureBlack =
+      (contextual.oledPureBlack && effectiveDark) ||
+        baseDoc.id == "oled_true_black" ||
+        baseDoc.id == "oled_night_amber"
+
+    val rawCanvas = colorOf("color.canvas", if (effectiveDark) Color(0xFF0D1117) else Color(0xFFF5F7F9))
+    val rawSurface = colorOf("color.surface", if (effectiveDark) Color(0xFF141B24) else Color.White)
+    val rawElevated =
+      colorOf("color.surfaceElevated", if (effectiveDark) Color(0xFF1B2430) else Color(0xFFEAEFF4))
+    val rawGlass =
+      colorOf("color.surfaceGlass", if (effectiveDark) Color(0xD9111821) else Color(0xE6FFFFFF))
+    val rawBorder =
+      colorOf("color.borderSubtle", if (effectiveDark) Color(0xFF273244) else Color(0xFFD0D8E2))
+    val rawTextPrimary =
+      colorOf("color.textPrimary", if (effectiveDark) Color(0xFFE6EDF3) else Color(0xFF161D26))
+    val rawTextSecondary =
+      colorOf("color.textSecondary", if (effectiveDark) Color(0xFF8B98A9) else Color(0xFF5B6878))
+
+    val oledCanvas = if (forcePureBlack) Color.Black else rawCanvas
+    val oledSurface =
+      if (forcePureBlack && contextual.oledPureBlack) Color(0xFF030508)
+      else rawSurface
+    val oledElevated =
+      if (forcePureBlack && contextual.oledPureBlack) Color(0xFF0A0E14)
+      else rawElevated
+    val oledGlass =
+      if (forcePureBlack) Color.Black.copy(alpha = if (contextual.oledDimChrome) 0.68f else 0.78f)
+      else rawGlass
+    val oledBorder =
+      if (contextual.oledDimChrome && effectiveDark) rawBorder.copy(alpha = 0.55f)
+      else rawBorder
+    val dimTextPrimary =
+      if (contextual.oledDimChrome && effectiveDark) rawTextPrimary.copy(alpha = 0.88f)
+      else rawTextPrimary
+
     val semanticColors =
       SemanticColorTokens(
-        canvas = colorOf("color.canvas", if (effectiveDark) Color(0xFF0D1117) else Color(0xFFF5F7F9)),
-        surface = colorOf("color.surface", if (effectiveDark) Color(0xFF141B24) else Color.White),
-        surfaceElevated =
-          colorOf("color.surfaceElevated", if (effectiveDark) Color(0xFF1B2430) else Color(0xFFEAEFF4)),
-        surfaceGlass =
-          colorOf("color.surfaceGlass", if (effectiveDark) Color(0xD9111821) else Color(0xE6FFFFFF)),
-        textPrimary =
-          colorOf("color.textPrimary", if (effectiveDark) Color(0xFFE6EDF3) else Color(0xFF161D26)),
-        textSecondary =
-          colorOf("color.textSecondary", if (effectiveDark) Color(0xFF8B98A9) else Color(0xFF5B6878)),
+        canvas = oledCanvas,
+        surface = oledSurface,
+        surfaceElevated = oledElevated,
+        surfaceGlass = oledGlass,
+        textPrimary = dimTextPrimary,
+        textSecondary = rawTextSecondary,
         accent = colorOf("color.accent", if (effectiveDark) Color(0xFF5A93AE) else Color(0xFF2D6884)),
         onAccent = colorOf("color.onAccent", if (effectiveDark) Color(0xFF0B141B) else Color.White),
-        borderSubtle =
-          colorOf("color.borderSubtle", if (effectiveDark) Color(0xFF273244) else Color(0xFFD0D8E2)),
+        borderSubtle = oledBorder,
         statusNominal = colorOf("color.statusNominal", if (effectiveDark) Color(0xFF5A93AE) else Color(0xFF2D6884)),
         statusWarning = colorOf("color.statusWarning", if (effectiveDark) Color(0xFFC68B47) else Color(0xFFA36B2C)),
         statusEmergency = colorOf("color.statusEmergency", if (effectiveDark) Color(0xFFC45151) else Color(0xFFB33A3A)),
         statusInfo = colorOf("color.statusInfo", if (effectiveDark) Color(0xFF5A93AE) else Color(0xFF2D6884)),
         isDark = effectiveDark,
+        isOledPureBlack = forcePureBlack,
       )
 
-    val baseAlpha = floatOf("component.hudAlpha", 0.80f)
+    val isCompact = contextual.densityMode == UiDensityMode.COMPACT
+    val baseAlpha = floatOf("component.hudAlpha", 0.78f)
     val components =
       ComponentTokens(
-        cardRadius = dpOf("component.cardRadius", 16f),
-        hudBackdropAlpha = if (contextual.highContrastHud) 0.94f else baseAlpha,
+        buttonHeight = if (isCompact) 40.dp else 44.dp,
+        compactButtonHeight = if (isCompact) 34.dp else 38.dp,
+        buttonRadius = if (isCompact) 10.dp else 12.dp,
+        cardRadius = dpOf("component.cardRadius", if (isCompact) 12f else 14f),
+        cardPadding = if (isCompact) 12.dp else 14.dp,
+        hudCornerRadius = if (isCompact) 12.dp else 14.dp,
+        hudBackdropAlpha =
+          when {
+            contextual.highContrastHud -> 0.94f
+            contextual.oledDimChrome && effectiveDark -> (baseAlpha * 0.82f).coerceIn(0.45f, 0.9f)
+            else -> baseAlpha
+          },
         blurRadiusDp = if (contextual.thermalDegradeBlur) 0.dp else 12.dp,
+        stickPadSize = if (isCompact) 132.dp else 148.dp,
+        iconSizeSm = if (isCompact) 16.dp else 18.dp,
+        iconSizeMd = if (isCompact) 20.dp else 22.dp,
       )
 
     return ResolvedTheme(

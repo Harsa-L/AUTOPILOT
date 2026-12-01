@@ -92,20 +92,23 @@ class CodecCompressionSimulator : AutoCloseable {
             (frameCounter % 4L == 0L || dropSeed.nextFloat() < 0.25f)
 
         var spins = 0
-        while (spins < 6) {
+        while (spins < 10) {
           spins++
-          val outIdx = enc.dequeueOutputBuffer(info, 3_500L)
+          val outIdx = enc.dequeueOutputBuffer(info, 2_500L)
           if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) break
+          if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
           if (outIdx >= 0) {
             val buf = enc.getOutputBuffer(outIdx)
             if (buf != null && info.size > 0) {
               val bytes = ByteArray(info.size)
               buf.position(info.offset)
               buf.get(bytes)
-              val isCsdOrKey =
-                (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0 ||
-                  (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
-              if (isCsdOrKey || !allowDropNonIdr) {
+              val isCsd = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+              val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+              if (isCsd) {
+                // Always forward SPS/PPS/VPS config NALs so decoder stays initialized
+                dec.decodeAccessUnit(bytes, info.presentationTimeUs)
+              } else if (isKey || !allowDropNonIdr) {
                 val bmp = dec.decodeAccessUnit(bytes, info.presentationTimeUs)
                 if (bmp != null) {
                   decodedBitmap = bmp

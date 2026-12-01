@@ -22,10 +22,13 @@ dependencies {
   implementation(project(":native:core"))
   implementation(project(":vision"))
   implementation(project(":video"))
+  implementation(project(":pt-converter"))
   implementation(libs.androidx.core.ktx)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.opencv)
+  implementation(libs.arcore)
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

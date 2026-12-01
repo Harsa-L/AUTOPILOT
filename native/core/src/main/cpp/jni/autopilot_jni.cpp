@@ -402,6 +402,16 @@ autopilot::benchmark::DegradeParams unpack_degrade_params(const jfloat* f, jsize
     p.color_distortion = f[9];
     p.exposure_ev = f[10];
     p.block_artifact_strength = f[11];
+    if (flen >= 20) {
+      p.lens_distortion = f[12];
+      p.vignette_strength = f[13];
+      p.chromatic_aberration_px = f[14];
+      p.rolling_shutter_wobble = f[15];
+      p.slice_corruption_pct = f[16];
+      p.temporal_smear_strength = f[17];
+      p.sensor_banding_strength = f[18];
+      p.color_cast_warmth = f[19];
+    }
   }
   return p;
 }
@@ -411,6 +421,13 @@ JNIEXPORT jlong JNICALL
 Java_com_autopilot_nativecore_AutopilotNativeBridge_nativeCreateDegraderEngine(JNIEnv* /* env */,
                                                                                jobject /* thiz */) {
   return reinterpret_cast<jlong>(new autopilot::benchmark::NativeVideoDegrader());
+}
+
+JNIEXPORT void JNICALL
+Java_com_autopilot_nativecore_AutopilotNativeBridge_nativeResetDegraderEngine(
+    JNIEnv* /* env */, jobject /* thiz */, jlong handle) {
+  auto* engine = reinterpret_cast<autopilot::benchmark::NativeVideoDegrader*>(handle);
+  if (engine) engine->reset_temporal_state();
 }
 
 JNIEXPORT void JNICALL

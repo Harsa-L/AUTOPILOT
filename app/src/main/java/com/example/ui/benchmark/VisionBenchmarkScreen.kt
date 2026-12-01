@@ -55,9 +55,10 @@ import com.autopilot.designsystem.LocalResolvedTheme
 import com.autopilot.designsystem.StatusBadge
 import com.autopilot.designsystem.StatusTone
 import com.autopilot.visionbenchmark.BenchmarkLifecycleState
+import com.autopilot.visionbenchmark.BenchmarkSourceMode
 
 private val benchmarkTabTitles =
-  listOf("Live", "Degrade", "CV & Models", "Monitor", "Recordings")
+  listOf("Live", "Degrade", "CV & Models", "Monitor", "Recordings", "AR Drone Sim")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +95,8 @@ fun VisionBenchmarkScreen(
   }
 
   val lifecycleState by vm.lifecycleState.collectAsStateWithLifecycle()
+  val sourceMode by vm.sourceMode.collectAsStateWithLifecycle()
+  val videoPlayback by vm.videoPlaybackState.collectAsStateWithLifecycle()
   val activeProfile by vm.activeProfile.collectAsStateWithLifecycle()
   val metrics by vm.metrics.collectAsStateWithLifecycle()
   var selectedTab by remember { mutableIntStateOf(0) }
@@ -171,7 +174,9 @@ fun VisionBenchmarkScreen(
       ) {
         val isRunning = lifecycleState == BenchmarkLifecycleState.Running
         val isPaused = lifecycleState == BenchmarkLifecycleState.Paused
-        if (!hasCameraPermission) {
+        val isVideoMode = sourceMode == BenchmarkSourceMode.VIDEO_FILE
+        val needsCamGrant = !isVideoMode && !hasCameraPermission
+        if (needsCamGrant) {
           AutopilotButton(
             text = "Grant Camera Access",
             onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
@@ -182,8 +187,9 @@ fun VisionBenchmarkScreen(
           )
         } else if (!isRunning && !isPaused) {
           AutopilotButton(
-            text = "Start Benchmark",
+            text = if (isVideoMode) "Start Video Run" else "Start Benchmark",
             onClick = { vm.startBenchmark() },
+            enabled = !isVideoMode || videoPlayback.selectedFile != null,
             icon = Icons.Default.PlayArrow,
             tone = AutopilotButtonTone.PRIMARY,
             compact = true,
@@ -229,10 +235,16 @@ fun VisionBenchmarkScreen(
             overflow = TextOverflow.Ellipsis,
           )
           val errMsg = (lifecycleState as? BenchmarkLifecycleState.Failed)?.reason
+          val statusSubtext =
+            when {
+              errMsg != null -> errMsg
+              metrics.mlModelLoaded ->
+                "${"%.1f".format(metrics.inferenceFps)} ML · ${"%.1f".format(metrics.flowFps)} Flow FPS · ${"%.1f".format(metrics.avgLatencyMs)} ms"
+              else ->
+                "No .tflite · ${"%.1f".format(metrics.flowFps)} Flow FPS · ${"%.1f".format(metrics.trackingFlowMs)} ms"
+            }
           Text(
-            text =
-              errMsg
-                ?: "${"%.1f".format(metrics.inferenceFps)} infer FPS · ${"%.1f".format(metrics.avgLatencyMs)} ms avg",
+            text = statusSubtext,
             style = MaterialTheme.typography.labelSmall,
             color = if (errMsg != null) theme.colors.statusEmergency else theme.colors.textSecondary,
             maxLines = 1,
@@ -241,7 +253,7 @@ fun VisionBenchmarkScreen(
         }
       }
 
-      if (!hasCameraPermission && selectedTab == 0) {
+      if (sourceMode == BenchmarkSourceMode.PHONE_CAMERA && !hasCameraPermission && selectedTab == 0) {
         AutopilotCard(
           modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
@@ -289,6 +301,7 @@ fun VisionBenchmarkScreen(
           2 -> BenchmarkModelsTab(vm = vm)
           3 -> BenchmarkMonitorTab(vm = vm)
           4 -> BenchmarkRecordingsTab(vm = vm)
+          5 -> ArDroneSimTab(vm = vm)
         }
       }
     }

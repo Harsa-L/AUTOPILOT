@@ -70,28 +70,52 @@ class Camera2VideoSource(
             ?: CameraCharacteristics.LENS_FACING_BACK
         isFrontFacing = facing == CameraCharacteristics.LENS_FACING_FRONT
 
+        val streamMap = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val supportedSizes = streamMap?.getOutputSizes(ImageFormat.YUV_420_888)
+        val chosenSize =
+          if (!supportedSizes.isNullOrEmpty()) {
+            val reqArea = captureConfig.captureWidth.toLong() * captureConfig.captureHeight.toLong()
+            supportedSizes.firstOrNull {
+              it.width == captureConfig.captureWidth && it.height == captureConfig.captureHeight
+            }
+              ?: supportedSizes
+                .filter { it.width <= 1920 && it.height <= 1080 }
+                .minByOrNull { kotlin.math.abs(it.width.toLong() * it.height.toLong() - reqArea) }
+              ?: supportedSizes.first()
+          } else {
+            null
+          }
+        val readerW = (chosenSize?.width ?: captureConfig.captureWidth).coerceAtLeast(320)
+        val readerH = (chosenSize?.height ?: captureConfig.captureHeight).coerceAtLeast(240)
+
+        val availableRanges =
+          characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        val bestFpsRange =
+          availableRanges
+            ?.sortedWith(
+              compareByDescending<Range<Int>> { it.upper <= captureConfig.targetMaxFps }
+                .thenByDescending { it.upper }
+                .thenBy { kotlin.math.abs(it.lower - captureConfig.targetMinFps) }
+            )
+            ?.firstOrNull()
+
         val thread = HandlerThread("BenchmarkCamera2").apply { start() }
         val h = Handler(thread.looper)
         handlerThread = thread
         handler = h
 
-        val reader =
-          ImageReader.newInstance(
-            captureConfig.captureWidth.coerceAtLeast(320),
-            captureConfig.captureHeight.coerceAtLeast(240),
-            ImageFormat.YUV_420_888,
-            3,
-          )
+        val reader = ImageReader.newInstance(readerW, readerH, ImageFormat.YUV_420_888, 3)
         reader.setOnImageAvailableListener(
           { r ->
-            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+            if (!isOpen.get()) return@setOnImageAvailableListener
+            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
             try {
               if (isOpen.get()) {
                 val ts = img.timestamp
                 onFrame(img, ts, sensorOrientationDeg, isFrontFacing)
               }
             } finally {
-              img.close()
+              runCatching { img.close() }
             }
           },
           h,
@@ -108,7 +132,7 @@ class Camera2VideoSource(
                 return
               }
               cameraDevice = camera
-              createSession(camera, reader, h)
+              createSession(camera, reader, bestFpsRange, h)
             }
 
             override fun onDisconnected(camera: CameraDevice) {
@@ -135,7 +159,12 @@ class Camera2VideoSource(
       }
   }
 
-  private fun createSession(camera: CameraDevice, reader: ImageReader, h: Handler) {
+  private fun createSession(
+    camera: CameraDevice,
+    reader: ImageReader,
+    fpsRange: Range<Int>?,
+    h: Handler,
+  ) {
     runCatching {
       @Suppress("DEPRECATION")
       camera.createCaptureSession(
@@ -155,10 +184,9 @@ class Camera2VideoSource(
                     CaptureRequest.CONTROL_AF_MODE,
                     CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO,
                   )
-                  set(
-                    CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                    Range(captureConfig.targetMinFps, captureConfig.targetMaxFps),
-                  )
+                  if (fpsRange != null) {
+                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                  }
                 }
               session.setRepeatingRequest(req.build(), null, h)
             }.onFailure { err ->

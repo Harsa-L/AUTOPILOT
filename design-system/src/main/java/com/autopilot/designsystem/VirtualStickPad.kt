@@ -57,16 +57,20 @@ fun VirtualStickPad(
   var normY by remember { mutableStateOf(if (autoCenterY) 0f else -0.6f) }
 
   val trackColor =
-    if (hudOverlay) Color.Black.copy(alpha = 0.22f)
-    else theme.colors.surfaceGlass.copy(alpha = 0.65f)
+    when {
+      hudOverlay && theme.colors.isOledPureBlack -> Color.Black.copy(alpha = 0.34f)
+      hudOverlay -> Color.Black.copy(alpha = 0.22f)
+      theme.colors.isOledPureBlack -> theme.colors.surface
+      else -> theme.colors.surfaceGlass.copy(alpha = 0.65f)
+    }
   val ringColor =
-    if (hudOverlay) theme.colors.textPrimary.copy(alpha = 0.34f)
+    if (hudOverlay) theme.colors.textPrimary.copy(alpha = if (theme.contextual.oledDimChrome) 0.22f else 0.34f)
     else theme.colors.borderSubtle
   val crosshairColor =
-    if (hudOverlay) theme.colors.textPrimary.copy(alpha = 0.20f)
-    else theme.colors.textSecondary.copy(alpha = 0.35f)
+    if (hudOverlay) theme.colors.textPrimary.copy(alpha = 0.18f)
+    else theme.colors.textSecondary.copy(alpha = 0.32f)
   val thumbColor = theme.colors.accent
-  val thumbGlow = theme.colors.accent.copy(alpha = if (hudOverlay) 0.18f else 0.22f)
+  val thumbGlow = theme.colors.accent.copy(alpha = if (hudOverlay) 0.16f else 0.22f)
 
   Column(
     modifier = modifier,

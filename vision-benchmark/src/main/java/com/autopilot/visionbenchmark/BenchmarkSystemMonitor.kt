@@ -11,12 +11,15 @@ import kotlin.math.abs
 /**
  * Reads authentic Android process CPU %, memory usage, and thermal status,
  * and computes rolling FPS, jitter, and latency percentiles (P50 / P95 / P99).
+ * Strictly separates LiteRT ML inference frames from Optical Flow / Tracking frames
+ * so ML metrics remain 0 when no `.tflite` model weights are loaded.
  */
 class BenchmarkMetricsCollector(private val context: Context) {
 
   private val sourceFrameTimes = ArrayDeque<Long>(128)
   private val degradedFrameTimes = ArrayDeque<Long>(128)
   private val inferenceFrameTimes = ArrayDeque<Long>(128)
+  private val flowFrameTimes = ArrayDeque<Long>(128)
   private val latencyWindowMs = ArrayDeque<Float>(256)
   private val history = ArrayDeque<MetricsSample>(120)
 
@@ -32,7 +35,10 @@ class BenchmarkMetricsCollector(private val context: Context) {
   private var frozenFramesCount = 0L
   private var blackoutFramesCount = 0L
   private var inferenceFramesCount = 0L
+  private var flowFramesCount = 0L
 
+  private var lastMlModelLoaded = false
+  private var lastActiveModelLabel = "No .tflite loaded (Flow only)"
   private var lastTransformMs = 0f
   private var lastCodecMs = 0f
   private var lastPreprocessMs = 0f
@@ -53,6 +59,7 @@ class BenchmarkMetricsCollector(private val context: Context) {
     sourceFrameTimes.clear()
     degradedFrameTimes.clear()
     inferenceFrameTimes.clear()
+    flowFrameTimes.clear()
     latencyWindowMs.clear()
     history.clear()
     intervalDeltasMs.clear()
@@ -66,6 +73,9 @@ class BenchmarkMetricsCollector(private val context: Context) {
     frozenFramesCount = 0L
     blackoutFramesCount = 0L
     inferenceFramesCount = 0L
+    flowFramesCount = 0L
+    lastMlModelLoaded = false
+    lastActiveModelLabel = "No .tflite loaded (Flow only)"
     lastTransformMs = 0f
     lastCodecMs = 0f
     lastPreprocessMs = 0f
@@ -131,7 +141,9 @@ class BenchmarkMetricsCollector(private val context: Context) {
   }
 
   @Synchronized
-  fun recordInferenceResult(
+  fun recordVisionResult(
+    mlExecuted: Boolean,
+    modelLabel: String,
     preprocessMs: Float,
     inferenceMs: Float,
     postprocessMs: Float,
@@ -143,17 +155,31 @@ class BenchmarkMetricsCollector(private val context: Context) {
     queueDepth: Int,
     nowMs: Long = SystemClock.elapsedRealtime(),
   ) {
-    inferenceFramesCount++
-    lastPreprocessMs = preprocessMs
-    lastInferenceMs = inferenceMs
-    lastPostprocessMs = postprocessMs
+    flowFramesCount++
+    pushTimestamp(flowFrameTimes, nowMs)
+    lastMlModelLoaded = mlExecuted
+    lastActiveModelLabel = if (mlExecuted) modelLabel else "No .tflite loaded (Flow only)"
     lastTrackFlowMs = trackFlowMs
-    lastDetectionCount = detectionCount
-    lastTrackCount = trackCount
-    lastAvgConfidence = avgConfidence
     lastQueueDepth = queueDepth
 
-    pushTimestamp(inferenceFrameTimes, nowMs)
+    if (mlExecuted) {
+      inferenceFramesCount++
+      lastPreprocessMs = preprocessMs
+      lastInferenceMs = inferenceMs
+      lastPostprocessMs = postprocessMs
+      lastDetectionCount = detectionCount
+      lastTrackCount = trackCount
+      lastAvgConfidence = avgConfidence
+      pushTimestamp(inferenceFrameTimes, nowMs)
+    } else {
+      lastPreprocessMs = 0f
+      lastInferenceMs = 0f
+      lastPostprocessMs = 0f
+      lastDetectionCount = 0
+      lastTrackCount = 0
+      lastAvgConfidence = 0f
+    }
+
     if (latencyWindowMs.size >= 240) latencyWindowMs.removeFirst()
     latencyWindowMs.addLast(totalStageMs)
 
@@ -162,6 +188,7 @@ class BenchmarkMetricsCollector(private val context: Context) {
       val sFps = computeFps(sourceFrameTimes, nowMs)
       val dFps = computeFps(degradedFrameTimes, nowMs)
       val iFps = computeFps(inferenceFrameTimes, nowMs)
+      val fFps = computeFps(flowFrameTimes, nowMs)
       val e2e = lastTransformMs + lastCodecMs + totalStageMs
       if (history.size >= 120) history.removeFirst()
       history.addLast(
@@ -170,7 +197,8 @@ class BenchmarkMetricsCollector(private val context: Context) {
           sourceFps = sFps,
           degradedFps = dFps,
           inferenceFps = iFps,
-          inferenceLatencyMs = inferenceMs,
+          flowFps = fFps,
+          inferenceLatencyMs = if (mlExecuted) inferenceMs else trackFlowMs,
           e2eLatencyMs = e2e,
         )
       )
@@ -187,6 +215,7 @@ class BenchmarkMetricsCollector(private val context: Context) {
       sourceFps = computeFps(sourceFrameTimes, nowMs),
       degradedFps = computeFps(degradedFrameTimes, nowMs),
       inferenceFps = computeFps(inferenceFrameTimes, nowMs),
+      flowFps = computeFps(flowFrameTimes, nowMs),
       transformAndDegradeMs = lastTransformMs,
       codecLoopbackMs = lastCodecMs,
       preprocessMs = lastPreprocessMs,
@@ -208,6 +237,9 @@ class BenchmarkMetricsCollector(private val context: Context) {
       frozenFramesCount = frozenFramesCount,
       blackoutFramesCount = blackoutFramesCount,
       inferenceFramesCount = inferenceFramesCount,
+      flowFramesCount = flowFramesCount,
+      mlModelLoaded = lastMlModelLoaded,
+      activeModelLabel = lastActiveModelLabel,
       detectionCount = lastDetectionCount,
       trackCount = lastTrackCount,
       avgConfidence = lastAvgConfidence,
@@ -224,7 +256,6 @@ class BenchmarkMetricsCollector(private val context: Context) {
     if (lastDegradedArrivalMs > 0L && nowMs > lastDegradedArrivalMs) {
       val dt = (nowMs - lastDegradedArrivalMs).toFloat()
       if (intervalDeltasMs.size >= 40) intervalDeltasMs.removeFirst()
-      // Compute deviation from mean recent frame spacing
       val mean = if (intervalDeltasMs.isEmpty()) dt else intervalDeltasMs.average().toFloat()
       intervalDeltasMs.addLast(abs(dt - mean))
     }

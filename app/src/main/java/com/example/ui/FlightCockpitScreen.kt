@@ -1,6 +1,12 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,18 +27,23 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CenterFocusWeak
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.FlipCameraAndroid
@@ -46,6 +57,7 @@ import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwitchVideo
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.AlertDialog
@@ -66,6 +78,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,29 +99,43 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.autopilot.designsystem.AutopilotButton
 import com.autopilot.designsystem.AutopilotButtonTone
 import com.autopilot.designsystem.LocalResolvedTheme
 import com.autopilot.designsystem.VirtualStickPad
+import com.autopilot.designsystem.rememberOledBurnInOffset
 import com.autopilot.drone.protocolapi.DroneCapabilities
 import com.autopilot.drone.protocolapi.FlipDirection
 import com.autopilot.flight.control.FlightState
 import com.autopilot.flight.input.StickInputProfile
 import com.autopilot.flight.interaction.CockpitInteractionMode
 import com.autopilot.flight.touch.TouchPointPx
+import com.autopilot.video.CameraFeedKind
+import com.autopilot.video.CameraSourceProfile
+import com.autopilot.video.MultiCamLayoutMode
 import com.autopilot.video.MvFilterPreset
 import com.autopilot.video.VideoCaptureState
 import com.autopilot.video.VideoStreamState
+import com.autopilot.vision.NormalizedPromptBox
+import com.autopilot.vision.RemoteTargetHandoffPhase
 import com.autopilot.vision.TrackedTarget
 import com.autopilot.vision.VisionFrameResult
 import com.example.input.SpinnerMode
+import com.example.ui.components.CameraSourceManagerSheet
+import com.example.ui.components.DualCameraPipCard
+import com.example.ui.components.OpenVocabQuickPromptDock
+import com.example.ui.components.Spatial3DRadarOverlay
+import com.example.ui.components.VisionMultiTaskCanvasOverlay
 import com.example.ui.controls.GravityIndicator
 import com.example.ui.controls.HudEditorOverlay
 import com.example.ui.controls.TouchZoneOverlay
@@ -157,13 +184,100 @@ fun FlightCockpitScreen(
   val selectedHudElement by viewModel.selectedHudElement.collectAsStateWithLifecycle()
   val hudHistoryFlags by viewModel.hudHistoryFlags.collectAsStateWithLifecycle()
   val deviceSafetyEvaluation by viewModel.deviceSafetyEvaluation.collectAsStateWithLifecycle()
+  val openVocabConfig by viewModel.visionOpenVocabConfig.collectAsStateWithLifecycle()
+  val arSpatialEnabled by viewModel.arSpatialAssistEnabled.collectAsStateWithLifecycle()
+  val secondaryPipState by viewModel.secondaryPipState.collectAsStateWithLifecycle()
+  val activeCameraProfile by viewModel.activeCameraProfile.collectAsStateWithLifecycle()
+  val multiCamLayoutMode by viewModel.multiCamLayoutMode.collectAsStateWithLifecycle()
+  val multiCamBlendAlpha by viewModel.multiCamBlendAlpha.collectAsStateWithLifecycle()
+  val savedRemoteProfiles by viewModel.savedRemoteCameraProfiles.collectAsStateWithLifecycle()
+  val detectedPhoneCameras by viewModel.detectedPhoneCameras.collectAsStateWithLifecycle()
+  val discoveredLanCameras by viewModel.discoveredLanCameras.collectAsStateWithLifecycle()
+  val isScanningLanCameras by viewModel.isScanningLanCameras.collectAsStateWithLifecycle()
+  val auxRemoteProfile by viewModel.auxRemoteProfile.collectAsStateWithLifecycle()
+  val dualFeedConcurrentCvEnabled by viewModel.dualFeedConcurrentCvEnabled.collectAsStateWithLifecycle()
+  val secondaryVisionResult by viewModel.secondaryVisionResult.collectAsStateWithLifecycle()
+  val wifiGeoEnabled by viewModel.wifiGeolocationEnabled.collectAsStateWithLifecycle()
+  val reconstruction3DEnabled by viewModel.reconstruction3DEnabled.collectAsStateWithLifecycle()
+  val spatialRadarVisible by viewModel.spatialRadarVisible.collectAsStateWithLifecycle()
+  val wifiDronePose by viewModel.wifiDronePose.collectAsStateWithLifecycle()
+  val reconstruction3D by viewModel.reconstruction3D.collectAsStateWithLifecycle()
+  val handoffState by viewModel.handoffState.collectAsStateWithLifecycle()
 
+  val context = LocalContext.current
   var showEmergencyDialog by remember { mutableStateOf(false) }
   var showAircraftSheet by remember { mutableStateOf(false) }
   var showFlightModesSheet by remember { mutableStateOf(false) }
   var showTrimDialog by remember { mutableStateOf(false) }
+  var showCvQuickDrawer by remember { mutableStateOf(false) }
+  var showCameraSourceSheet by remember { mutableStateOf(false) }
+  var pendingCameraAfterPerm by remember { mutableStateOf<CameraSourceProfile?>(null) }
+  var pendingSpatialEnableType by remember { mutableStateOf<Int>(0) } // 1 = wifi, 2 = 3d
+  var visualRoiDrawActive by remember { mutableStateOf(false) }
+  var showDepthHeatmap by remember { mutableStateOf(false) }
+  var draftRoiNorm by remember { mutableStateOf<NormalizedPromptBox?>(null) }
   var targetModalSubject by remember { mutableStateOf<TrackedTarget?>(null) }
   var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+  var scaleLockMultiplier by remember(selectedTargetId) { mutableFloatStateOf(1f) }
+  val burnInOffset = rememberOledBurnInOffset()
+
+  val cameraPermLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      val pending = pendingCameraAfterPerm
+      pendingCameraAfterPerm = null
+      if (granted && pending != null) {
+        viewModel.selectProductionCameraProfile(pending)
+      } else if (!granted) {
+        Toast.makeText(context, "Camera permission needed for Phone Scout feed", Toast.LENGTH_SHORT).show()
+      }
+    }
+
+  val wifiPermLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+      val allOk = results.values.all { it }
+      val pending = pendingSpatialEnableType
+      pendingSpatialEnableType = 0
+      if (allOk) {
+        if (pending == 1) viewModel.setWifiGeolocationEnabled(true)
+        else if (pending == 2) viewModel.setReconstruction3DEnabled(true)
+      } else {
+        Toast.makeText(context, "Location / Nearby Wi-Fi permission required for Wi-Fi RTT/RSSI", Toast.LENGTH_SHORT).show()
+      }
+    }
+
+  fun selectCameraWithPermissionCheck(profile: CameraSourceProfile) {
+    if (profile.kind == CameraFeedKind.PHONE_REAR || profile.kind == CameraFeedKind.PHONE_FRONT) {
+      val granted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        pendingCameraAfterPerm = profile
+        cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        return
+      }
+    }
+    viewModel.selectProductionCameraProfile(profile)
+  }
+
+  fun enableWifiGeoOr3DWithPermission(type: Int) {
+    val needed =
+      buildList {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }
+      }
+    val missing =
+      needed.filter {
+        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+      }
+    if (missing.isEmpty()) {
+      if (type == 1) viewModel.setWifiGeolocationEnabled(true)
+      else viewModel.setReconstruction3DEnabled(true)
+    } else {
+      pendingSpatialEnableType = type
+      wifiPermLauncher.launch(missing.toTypedArray())
+    }
+  }
 
   val caps = selectedEntry.capabilities
   val isConnected = flightState != FlightState.Disconnected
@@ -180,9 +294,18 @@ fun FlightCockpitScreen(
   BackHandler(
     enabled =
       interactionModeState.mode != CockpitInteractionMode.PILOTING ||
-        automationState.trajectoryDrawMode,
+        automationState.trajectoryDrawMode ||
+        visualRoiDrawActive ||
+        showCvQuickDrawer ||
+        showCameraSourceSheet,
   ) {
     when {
+      showCameraSourceSheet -> showCameraSourceSheet = false
+      visualRoiDrawActive -> {
+        visualRoiDrawActive = false
+        draftRoiNorm = null
+      }
+      showCvQuickDrawer -> showCvQuickDrawer = false
       interactionModeState.mode == CockpitInteractionMode.HUD_EDITING ->
         viewModel.exitHudEditingMode()
       automationState.trajectoryDrawMode ||
@@ -207,6 +330,76 @@ fun FlightCockpitScreen(
       modifier =
         Modifier.fillMaxSize()
           .onSizeChanged { viewportSize = it }
+          .pointerInput(
+            visualRoiDrawActive,
+            viewportSize,
+            activeFrame?.bitmap?.width,
+            activeFrame?.bitmap?.height,
+          ) {
+            if (!visualRoiDrawActive) return@pointerInput
+            awaitEachGesture {
+              val down = awaitFirstDown(requireUnconsumed = false)
+              val startNorm =
+                mapTapToNormalizedFrame(
+                  tap = down.position,
+                  viewport = viewportSize,
+                  frameWidth = activeFrame?.bitmap?.width ?: 0,
+                  frameHeight = activeFrame?.bitmap?.height ?: 0,
+                ) ?: return@awaitEachGesture
+              down.consume()
+              var curNorm = startNorm
+              draftRoiNorm =
+                NormalizedPromptBox(
+                  left = startNorm.x,
+                  top = startNorm.y,
+                  right = (startNorm.x + 0.02f).coerceAtMost(1f),
+                  bottom = (startNorm.y + 0.02f).coerceAtMost(1f),
+                )
+              while (true) {
+                val event = awaitPointerEvent()
+                val ch = event.changes.firstOrNull { it.id == down.id }
+                if (ch == null || !ch.pressed) {
+                  ch?.consume()
+                  break
+                }
+                val endNorm =
+                  mapTapToNormalizedFrame(
+                    tap = ch.position,
+                    viewport = viewportSize,
+                    frameWidth = activeFrame?.bitmap?.width ?: 0,
+                    frameHeight = activeFrame?.bitmap?.height ?: 0,
+                  )
+                if (endNorm != null) {
+                  curNorm = endNorm
+                  draftRoiNorm =
+                    NormalizedPromptBox(
+                      left = minOf(startNorm.x, curNorm.x),
+                      top = minOf(startNorm.y, curNorm.y),
+                      right = maxOf(startNorm.x, curNorm.x),
+                      bottom = maxOf(startNorm.y, curNorm.y),
+                    )
+                }
+                ch.consume()
+              }
+              val finished =
+                NormalizedPromptBox(
+                  left = minOf(startNorm.x, curNorm.x),
+                  top = minOf(startNorm.y, curNorm.y),
+                  right = maxOf(startNorm.x, curNorm.x),
+                  bottom = maxOf(startNorm.y, curNorm.y),
+                )
+              draftRoiNorm = null
+              if ((finished.right - finished.left) >= 0.04f && (finished.bottom - finished.top) >= 0.04f) {
+                viewModel.updateProductionOpenVocabPrompt { cfg ->
+                  cfg.copy(
+                    promptMode = com.autopilot.vision.OpenVocabPromptMode.VISUAL_ROI,
+                    visualPromptBoxes = (cfg.visualPromptBoxes + finished).take(8),
+                  )
+                }
+                visualRoiDrawActive = false
+              }
+            }
+          }
           .pointerInput(
             automationState.trajectoryDrawMode,
             interactionModeState.mode,
@@ -263,6 +456,7 @@ fun FlightCockpitScreen(
           ) {
             if (!targetSelectionEnabled ||
               automationState.trajectoryDrawMode ||
+              visualRoiDrawActive ||
               interactionModeState.mode != CockpitInteractionMode.PILOTING
             ) {
               return@pointerInput
@@ -329,13 +523,49 @@ fun FlightCockpitScreen(
               }
               viewModel.onTargetPointerUpOrCancel(pid)
             }
+          }
+          .pointerInput(
+            targetSelectionEnabled,
+            selectedTargetId,
+            visualRoiDrawActive,
+            automationState.trajectoryDrawMode,
+            atcOverlayEnabled,
+            interactionModeState.mode,
+          ) {
+            if (!targetSelectionEnabled ||
+              selectedTargetId == null ||
+              visualRoiDrawActive ||
+              automationState.trajectoryDrawMode ||
+              atcOverlayEnabled ||
+              interactionModeState.mode != CockpitInteractionMode.PILOTING
+            ) {
+              return@pointerInput
+            }
+            awaitEachGesture {
+              awaitFirstDown(requireUnconsumed = false)
+              while (true) {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.filter { it.pressed }
+                if (pressed.isEmpty()) break
+                if (pressed.size >= 2) {
+                  val curSpan = (pressed[0].position - pressed[1].position).getDistance()
+                  val prevSpan = (pressed[0].previousPosition - pressed[1].previousPosition).getDistance()
+                  if (curSpan > 8f && prevSpan > 8f) {
+                    val ratio = (curSpan / prevSpan).coerceIn(0.82f, 1.22f)
+                    scaleLockMultiplier = (scaleLockMultiplier * ratio).coerceIn(0.55f, 2.0f)
+                    viewModel.adjustProductionTargetScaleLock(scaleLockMultiplier)
+                    pressed.forEach { it.consume() }
+                  }
+                }
+              }
+            }
           },
     ) {
       when (val video = videoState) {
         is VideoStreamState.ActiveFrame -> {
           Image(
             bitmap = video.bitmap.asImageBitmap(),
-            contentDescription = "Live aircraft video feed",
+            contentDescription = "Live primary video feed (${activeCameraProfile.displayName})",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
           )
@@ -343,7 +573,7 @@ fun FlightCockpitScreen(
         is VideoStreamState.WaitingForKeyframe -> {
           EmptyVideoViewport(
             title = "Waiting for Video",
-            detail = "Receiving stream from ${selectedEntry.descriptor.displayName}",
+            detail = "Receiving stream from ${activeCameraProfile.displayName}",
             modifier = Modifier.align(Alignment.Center),
           )
         }
@@ -357,19 +587,43 @@ fun FlightCockpitScreen(
         VideoStreamState.Idle -> {
           EmptyVideoViewport(
             title = "No Video Feed",
-            detail = "Tap Connect for ${selectedEntry.descriptor.displayName.substringBefore(" (")}",
+            detail =
+              if (activeCameraProfile.isScoutCamera) "Starting ${activeCameraProfile.displayName}"
+              else "Tap Connect for ${selectedEntry.descriptor.displayName.substringBefore(" (")}",
             modifier = Modifier.align(Alignment.Center),
           )
         }
       }
 
-      if ((visionEnabled || targetSelectionEnabled) && visionResult != null) {
+      if (multiCamLayoutMode == MultiCamLayoutMode.BLENDED_OVERLAY) {
+        val blendSec = secondaryPipState as? VideoStreamState.ActiveFrame
+        if (blendSec != null) {
+          Image(
+            bitmap = blendSec.bitmap.asImageBitmap(),
+            contentDescription = "Blended dual camera overlay",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().graphicsLayer(alpha = multiCamBlendAlpha),
+          )
+        }
+      }
+
+      if ((visionEnabled || targetSelectionEnabled || visualRoiDrawActive || arSpatialEnabled || reconstruction3DEnabled) &&
+        (visionResult != null ||
+          draftRoiNorm != null ||
+          openVocabConfig?.visualPromptBoxes?.isNotEmpty() == true ||
+          reconstruction3D.projectedHazards.isNotEmpty())
+      ) {
         VisionHudOverlay(
-          result = visionResult!!,
+          result = visionResult,
           frameWidth = activeFrame?.bitmap?.width ?: 0,
           frameHeight = activeFrame?.bitmap?.height ?: 0,
           selectedTargetId = selectedTargetId,
           activeTask = activeTargetTask,
+          showDepthHeatmap = showDepthHeatmap,
+          showArPlanes = arSpatialEnabled,
+          visualPromptBoxes = openVocabConfig?.visualPromptBoxes.orEmpty(),
+          draftRoiNormalized = draftRoiNorm,
+          projectedHazards = if (reconstruction3DEnabled) reconstruction3D.projectedHazards else emptyList(),
           modifier = Modifier.fillMaxSize(),
         )
       }
@@ -415,7 +669,7 @@ fun FlightCockpitScreen(
       }
 
       TouchZoneOverlay(
-        enabled = atcOverlayEnabled,
+        enabled = atcOverlayEnabled && !visualRoiDrawActive,
         interactionMode = interactionModeState.mode,
         viewportSize = viewportSize,
         leftRuntime = atcLeftRuntime,
@@ -429,9 +683,12 @@ fun FlightCockpitScreen(
       )
     }
 
-    // Layer 2: Safe-Area Bounded Translucent Flight HUD Overlay (<=30% area, >=70% clear video, zero scrolling)
+    // Layer 2: Safe-Area Bounded Translucent Flight HUD Overlay (OLED burn-in micro-shift applied)
     BoxWithConstraints(
-      modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+      modifier =
+        Modifier.fillMaxSize()
+          .windowInsetsPadding(WindowInsets.safeDrawing)
+          .offset { burnInOffset },
     ) {
       val density = LocalDensity.current
       val marginPx = with(density) { 6.dp.roundToPx() }
@@ -502,16 +759,20 @@ fun FlightCockpitScreen(
         }
       }
 
-      // 2. Top-Right Camera & Tools Cluster
+      // 2. Top-Right Camera, CV Prompt & Tools Cluster
       HudPlacedSlot(config = topRightHud, marginPx = marginPx) {
         HudTopIconCluster(
           hasActiveVideo = activeFrame != null,
           captureState = captureState,
           targetSelectionEnabled = targetSelectionEnabled,
           visionEnabled = visionEnabled,
+          cvDrawerOpen = showCvQuickDrawer || visualRoiDrawActive,
+          scoutCameraActive = activeCameraProfile.isScoutCamera,
+          onOpenCameraManager = { showCameraSourceSheet = true },
           onCaptureSnapshot = { viewModel.captureSnapshot() },
           onToggleRecord = { viewModel.toggleVideoRecording() },
           onToggleTargetSelect = { viewModel.toggleTargetSelection(!targetSelectionEnabled) },
+          onToggleCvDrawer = { showCvQuickDrawer = !showCvQuickDrawer },
           onOpenVision = onOpenVision,
           onOpenSettings = onOpenSettings,
           modifier =
@@ -522,6 +783,86 @@ fun FlightCockpitScreen(
               )
               .testTag("hud_top_right"),
         )
+      }
+
+      if (visualRoiDrawActive) {
+        HudTranslucentPill(
+          highlighted = true,
+          modifier = Modifier.align(Alignment.TopCenter).padding(top = 50.dp),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "Drag rectangle on live video to set Visual Prompt ROI",
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White,
+            )
+            TextButton(
+              onClick = {
+                visualRoiDrawActive = false
+                draftRoiNorm = null
+              },
+              modifier = Modifier.testTag("cockpit_roi_cancel_button"),
+            ) {
+              Text("Cancel", style = MaterialTheme.typography.labelSmall, color = theme.colors.accent)
+            }
+          }
+        }
+      } else if (showCvQuickDrawer) {
+        Surface(
+          modifier =
+            Modifier.align(Alignment.TopEnd)
+              .padding(top = 52.dp, end = 8.dp)
+              .widthIn(max = 360.dp)
+              .heightIn(max = 380.dp)
+              .testTag("cockpit_cv_quick_drawer"),
+          shape = RoundedCornerShape(12.dp),
+          color = theme.colors.surface.copy(alpha = 0.94f),
+          border = BorderStroke(1.dp, theme.colors.borderSubtle),
+        ) {
+          Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              FilterChip(
+                selected = arSpatialEnabled,
+                onClick = { viewModel.setProductionArSpatialEnabled(!arSpatialEnabled) },
+                label = { Text("AR Surfaces", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("cockpit_ar_surfaces_chip"),
+              )
+              FilterChip(
+                selected = showDepthHeatmap,
+                onClick = { showDepthHeatmap = !showDepthHeatmap },
+                label = { Text("Depth Map", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("cockpit_depth_chip"),
+              )
+              FilterChip(
+                selected = false,
+                onClick = {
+                  showCvQuickDrawer = false
+                  onOpenVision()
+                },
+                label = { Text("Full CV Setup", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("cockpit_full_cv_chip"),
+              )
+            }
+            OpenVocabQuickPromptDock(
+              config = openVocabConfig,
+              visualRoiDrawActive = visualRoiDrawActive,
+              onToggleVisualRoiDraw = {
+                visualRoiDrawActive = !visualRoiDrawActive
+                if (visualRoiDrawActive) showCvQuickDrawer = false
+              },
+              onUpdateConfig = { viewModel.updateProductionOpenVocabPrompt(it) },
+              compactMode = true,
+            )
+          }
+        }
       }
 
       // 3. Dedicated Gravity Artificial Horizon Indicator (independent of transient banners)
@@ -744,17 +1085,77 @@ fun FlightCockpitScreen(
       } else if (targetSelectionEnabled && selectedTargetId != null) {
         val target = visionResult?.trackedTargets?.firstOrNull { it.trackId == selectedTargetId }
         if (target != null) {
+          val badgeExtras = buildString {
+            if (target.isOccludedPredicted) append(" · COASTING")
+            else if (target.isReidentified) append(" · RE-ID")
+            target.scaleLockRatio?.let { append(" · LOCK ${"%.2f".format(it)}x") }
+          }
           HudTranslucentPill(
             modifier = topStatusBannerModifier.clickable { targetModalSubject = target },
           ) {
+            Row(
+              modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = "#${target.trackId} ${target.label}$badgeExtras · Hold for actions",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (target.isReidentified) Color(0xFF00E676) else theme.colors.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+              )
+              if (target.scaleLockRatio != null) {
+                IconButton(
+                  onClick = {
+                    scaleLockMultiplier = 1f
+                    viewModel.adjustProductionTargetScaleLock(null)
+                  },
+                  modifier = Modifier.size(30.dp).minimumInteractiveComponentSize().testTag("clear_scale_lock_button"),
+                ) {
+                  Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Reset framing scale lock",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+      } else if (handoffState.isActive || handoffState.phase == RemoteTargetHandoffPhase.HANDOFF_LOCKED) {
+        HudTranslucentPill(
+          modifier = topStatusBannerModifier,
+          highlighted = true,
+        ) {
+          Row(
+            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
             Text(
-              text = "#${target.trackId} ${target.label} · Long-press for actions",
+              text = handoffState.statusMessage.ifBlank { handoffState.phase.label },
               style = MaterialTheme.typography.labelSmall,
-              color = theme.colors.accent,
+              color =
+                if (handoffState.phase == RemoteTargetHandoffPhase.HANDOFF_LOCKED) Color(0xFF00E676)
+                else theme.colors.accent,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier.weight(1f, fill = false),
             )
+            IconButton(
+              onClick = { viewModel.cancelRemoteTargetHandoff() },
+              modifier = Modifier.size(30.dp).minimumInteractiveComponentSize().testTag("cancel_handoff_button"),
+            ) {
+              Icon(
+                Icons.Default.Close,
+                contentDescription = "Cancel remote target handoff",
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+              )
+            }
           }
         }
       } else if (safetyNotice != null) {
@@ -768,6 +1169,56 @@ fun FlightCockpitScreen(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
           )
         }
+      } else if (activeCameraProfile.isScoutCamera) {
+        HudTranslucentPill(
+          modifier = topStatusBannerModifier.clickable { showCameraSourceSheet = true },
+          highlighted = true,
+        ) {
+          Text(
+            text = "Feed: ${activeCameraProfile.displayName} · Tap target for Drone Handoff",
+            style = MaterialTheme.typography.labelSmall,
+            color = theme.colors.accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+      }
+
+      if ((wifiGeoEnabled || reconstruction3DEnabled || handoffState.isActive) && spatialRadarVisible) {
+        Spatial3DRadarOverlay(
+          wifiPose = wifiDronePose,
+          reconstruction = reconstruction3D,
+          handoffState = handoffState,
+          onClick = { showCameraSourceSheet = true },
+          modifier =
+            Modifier.align(Alignment.CenterStart)
+              .padding(start = 8.dp),
+        )
+      }
+
+      if ((activeCameraProfile.isScoutCamera || auxRemoteProfile != null) &&
+        multiCamLayoutMode != MultiCamLayoutMode.SINGLE_PRIMARY &&
+        multiCamLayoutMode != MultiCamLayoutMode.BLENDED_OVERLAY &&
+        secondaryPipState !is VideoStreamState.Idle
+      ) {
+        val pipLabel =
+          when {
+            !activeCameraProfile.isScoutCamera -> auxRemoteProfile?.displayName ?: "Remote"
+            multiCamLayoutMode == MultiCamLayoutMode.DUAL_PIP_DRONE_PRIMARY -> activeCameraProfile.displayName
+            else -> auxRemoteProfile?.displayName ?: "Drone"
+          }
+        DualCameraPipCard(
+          streamState = secondaryPipState,
+          titleLabel = pipLabel,
+          onSwap = { viewModel.swapMultiCamPrimaryAndPip() },
+          compact = !isWideLayout,
+          secondaryVisionResult =
+            if (dualFeedConcurrentCvEnabled || handoffState.isActive) secondaryVisionResult else null,
+          modifier =
+            Modifier.align(Alignment.CenterEnd)
+              .padding(end = 8.dp),
+        )
       }
 
       // 4. Capability Modifiers Row (dynamically positioned via HudElementId.CAPABILITY_MODIFIERS)
@@ -929,6 +1380,58 @@ fun FlightCockpitScreen(
         viewModel.clearSelectedTarget()
         targetModalSubject = null
       },
+      targetGeo = viewModel.targetGeoForId(target.trackId),
+      isScoutCameraActive = activeCameraProfile.isScoutCamera,
+      activeCameraName = activeCameraProfile.displayName,
+      onStartRemoteHandoff = { chosen ->
+        targetModalSubject = null
+        viewModel.startRemoteTargetHandoff(chosen)
+      },
+    )
+  }
+
+  if (showCameraSourceSheet) {
+    CameraSourceManagerSheet(
+      activeProfile = activeCameraProfile,
+      layoutMode = multiCamLayoutMode,
+      blendAlpha = multiCamBlendAlpha,
+      savedRemoteProfiles = savedRemoteProfiles,
+      detectedPhoneCameras = detectedPhoneCameras,
+      wifiGeoEnabled = wifiGeoEnabled,
+      reconstruction3DEnabled = reconstruction3DEnabled,
+      radarVisible = spatialRadarVisible,
+      wifiPose = wifiDronePose,
+      reconstruction = reconstruction3D,
+      onSelectProfile = { selectCameraWithPermissionCheck(it) },
+      onSelectLayoutMode = { viewModel.setMultiCamLayoutMode(it) },
+      onBlendAlphaChange = { viewModel.setMultiCamBlendAlpha(it) },
+      onSaveRemoteProfile = { viewModel.saveRemoteCameraProfile(it, selectAfterSave = true) },
+      onDeleteRemoteProfile = { viewModel.removeRemoteCameraProfile(it) },
+      onToggleWifiGeo = { enabled ->
+        if (enabled) enableWifiGeoOr3DWithPermission(1)
+        else viewModel.setWifiGeolocationEnabled(false)
+      },
+      onToggleReconstruction3D = { enabled ->
+        if (enabled) enableWifiGeoOr3DWithPermission(2)
+        else viewModel.setReconstruction3DEnabled(false)
+      },
+      onToggleRadarVisible = { viewModel.setSpatialRadarVisible(it) },
+      onResetOrigin = { viewModel.resetSpatialGeolocationOrigin() },
+      onRefreshPhoneCameras = { viewModel.refreshDetectedPhoneCameras() },
+      onDismiss = {
+        viewModel.stopLanCameraDiscovery()
+        showCameraSourceSheet = false
+      },
+      discoveredLanCameras = discoveredLanCameras,
+      isScanningLanCameras = isScanningLanCameras,
+      onStartLanDiscovery = { viewModel.startLanCameraDiscovery() },
+      onAddDiscoveredLanCamera = { viewModel.addDiscoveredLanCamera(it, selectAfterSave = true) },
+      auxRemoteProfile = auxRemoteProfile,
+      onSelectAuxRemoteProfile = { viewModel.selectAuxRemoteProfile(it) },
+      dualFeedConcurrentCvEnabled = dualFeedConcurrentCvEnabled,
+      onToggleDualFeedConcurrentCv = { viewModel.setDualFeedConcurrentCvEnabled(it) },
+      onCalibrateWifiAtMeters = { viewModel.calibrateWifiRangingAtDistance(it) },
+      onSetWifiPathLossEnvironment = { viewModel.setWifiPathLossEnvironment(it) },
     )
   }
 
@@ -1383,9 +1886,13 @@ private fun HudTopIconCluster(
   captureState: VideoCaptureState,
   targetSelectionEnabled: Boolean,
   visionEnabled: Boolean,
+  cvDrawerOpen: Boolean,
+  scoutCameraActive: Boolean,
+  onOpenCameraManager: () -> Unit,
   onCaptureSnapshot: () -> Unit,
   onToggleRecord: () -> Unit,
   onToggleTargetSelect: () -> Unit,
+  onToggleCvDrawer: () -> Unit,
   onOpenVision: () -> Unit,
   onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1396,6 +1903,17 @@ private fun HudTopIconCluster(
       modifier = Modifier.padding(horizontal = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      IconButton(
+        onClick = onOpenCameraManager,
+        modifier = Modifier.size(34.dp).minimumInteractiveComponentSize().testTag("camera_source_pill"),
+      ) {
+        Icon(
+          Icons.Default.SwitchVideo,
+          contentDescription = "Switch camera source (Drone / Phone / IP)",
+          tint = if (scoutCameraActive) theme.colors.accent else Color.White.copy(alpha = 0.85f),
+          modifier = Modifier.size(17.dp),
+        )
+      }
       IconButton(
         onClick = onCaptureSnapshot,
         enabled = hasActiveVideo,
@@ -1433,6 +1951,17 @@ private fun HudTopIconCluster(
           Icons.Default.CenterFocusWeak,
           contentDescription = "Toggle target selection on video",
           tint = if (targetSelectionEnabled) theme.colors.accent else Color.White.copy(alpha = 0.85f),
+          modifier = Modifier.size(17.dp),
+        )
+      }
+      IconButton(
+        onClick = onToggleCvDrawer,
+        modifier = Modifier.size(34.dp).minimumInteractiveComponentSize().testTag("toggle_cv_prompt_drawer"),
+      ) {
+        Icon(
+          Icons.Default.CropFree,
+          contentDescription = "Quick CV prompts & visual ROI",
+          tint = if (cvDrawerOpen) theme.colors.accent else Color.White.copy(alpha = 0.85f),
           modifier = Modifier.size(17.dp),
         )
       }
@@ -1956,37 +2485,68 @@ private fun EmptyVideoViewport(
 
 @Composable
 private fun VisionHudOverlay(
-  result: VisionFrameResult,
+  result: VisionFrameResult?,
   frameWidth: Int,
   frameHeight: Int,
   selectedTargetId: Int?,
   activeTask: ActiveTargetTask?,
+  showDepthHeatmap: Boolean,
+  showArPlanes: Boolean,
+  visualPromptBoxes: List<NormalizedPromptBox>,
+  draftRoiNormalized: NormalizedPromptBox?,
+  projectedHazards: List<com.autopilot.vision.ProjectedObstacleMarker> = emptyList(),
   modifier: Modifier = Modifier,
 ) {
   val theme = LocalResolvedTheme.current
-  val defaultBoxColor = Color.White.copy(alpha = 0.72f)
-  val selectedColor = theme.colors.accent
 
-  Box(modifier = modifier) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val drawRect = computeCropVideoDrawRect(size.width, size.height, frameWidth, frameHeight)
-      result.trackedTargets.forEach { target ->
-        val isSelected = target.trackId == selectedTargetId
-        val l = drawRect.left + target.boxNormalized.left * drawRect.width
-        val t = drawRect.top + target.boxNormalized.top * drawRect.height
-        val w = (target.boxNormalized.right - target.boxNormalized.left) * drawRect.width
-        val h = (target.boxNormalized.bottom - target.boxNormalized.top) * drawRect.height
-        val color = if (isSelected) selectedColor else defaultBoxColor
-        drawRect(
-          color = color,
-          topLeft = Offset(l, t),
-          size = Size(w, h),
-          style = Stroke(width = if (isSelected) 4f else 2f),
-        )
+  BoxWithConstraints(modifier = modifier) {
+    val drawRect =
+      computeCropVideoDrawRect(
+        viewportWidth = constraints.maxWidth.toFloat(),
+        viewportHeight = constraints.maxHeight.toFloat(),
+        frameWidth = frameWidth,
+        frameHeight = frameHeight,
+      )
+    VisionMultiTaskCanvasOverlay(
+      visionResult = result,
+      drawRect = drawRect,
+      selectedTargetId = selectedTargetId,
+      activeTaskLabelForId = { tid -> activeTask?.takeIf { it.targetId == tid }?.action?.title },
+      showDepthHeatmap = showDepthHeatmap,
+      showArPlanes = showArPlanes,
+      visualPromptBoxes = visualPromptBoxes,
+      draftRoiNormalized = draftRoiNormalized,
+      accentColor = theme.colors.accent,
+      showFloatingBadges = false,
+      modifier = Modifier.fillMaxSize(),
+    )
+
+    if (projectedHazards.isNotEmpty()) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        projectedHazards.forEach { hz ->
+          val cx = drawRect.left + hz.xNorm * drawRect.width
+          val cy = drawRect.top + hz.yNorm * drawRect.height
+          val r = if (hz.distanceMeters < 1.35f) 15f else 11f
+          val color =
+            if (hz.distanceMeters < 1.35f) theme.colors.statusWarning
+            else Color(0xFF40C4FF)
+          val diamond =
+            Path().apply {
+              moveTo(cx, cy - r)
+              lineTo(cx + r, cy)
+              lineTo(cx, cy + r)
+              lineTo(cx - r, cy)
+              close()
+            }
+          drawPath(diamond, color = color.copy(alpha = 0.22f))
+          drawPath(diamond, color = color.copy(alpha = 0.85f), style = Stroke(width = 2.2f))
+        }
       }
     }
 
-    if (result.trackedTargets.isNotEmpty()) {
+    val targets = result?.trackedTargets.orEmpty()
+    val spatialStatus = result?.arSpatialResult?.takeIf { it.enabled }?.statusLabel
+    if (targets.isNotEmpty() || spatialStatus != null) {
       Column(
         modifier =
           Modifier.align(Alignment.TopStart)
@@ -1994,7 +2554,19 @@ private fun VisionHudOverlay(
             .padding(top = 56.dp, start = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        result.trackedTargets.take(3).forEach { target ->
+        if (spatialStatus != null) {
+          val near = result?.arSpatialResult?.nearestObstacleMeters
+          val arText = if (near != null) "$spatialStatus · Clear ${"%.1f".format(near)}m" else spatialStatus
+          HudTranslucentPill {
+            Text(
+              text = arText,
+              style = MaterialTheme.typography.labelSmall,
+              color = if ((near ?: 99f) < 1.5f) theme.colors.statusWarning else theme.colors.accent,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
+        }
+        targets.take(3).forEach { target ->
           val isSelected = target.trackId == selectedTargetId
           val distStr = target.estimatedDistanceMeters?.let { " · ${"%.1f".format(it)}m" } ?: ""
           val taskTag =

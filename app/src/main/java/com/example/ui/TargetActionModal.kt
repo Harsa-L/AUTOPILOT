@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.autopilot.designsystem.AutopilotButton
 import com.autopilot.designsystem.LocalResolvedTheme
 import com.autopilot.drone.protocolapi.DroneCapabilities
+import com.autopilot.vision.TargetGeo3D
 import com.autopilot.vision.TrackedTarget
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -61,6 +62,10 @@ fun TargetActionModal(
   onEngageAction: (TargetActionType, TargetActionConfig) -> Unit,
   onStopActiveAction: () -> Unit,
   onDeselectTarget: () -> Unit,
+  targetGeo: TargetGeo3D? = null,
+  isScoutCameraActive: Boolean = false,
+  activeCameraName: String = "Drone Onboard Camera",
+  onStartRemoteHandoff: ((TrackedTarget) -> Unit)? = null,
 ) {
   val theme = LocalResolvedTheme.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -102,16 +107,62 @@ fun TargetActionModal(
             style = MaterialTheme.typography.titleLarge,
             color = theme.colors.textPrimary,
           )
-          val distText =
-            target.estimatedDistanceMeters?.let { " · ~${"%.1f".format(it)} m" } ?: ""
+          val metaParts = buildList {
+            add("Confidence ${(target.confidence * 100).toInt()}%")
+            target.estimatedDistanceMeters?.let { add("~${"%.1f".format(it)} m") }
+            target.obbAngleDeg?.let { add("OBB ${it.toInt()}°") }
+            if (target.poseKeypoints.isNotEmpty()) add("${target.poseKeypoints.size} kpts")
+            if (target.segmentationMask != null) add("Mask")
+            if (target.sourceModelName.isNotBlank()) add(target.sourceModelName)
+          }
           Text(
-            text = "Confidence ${(target.confidence * 100).toInt()}%$distText",
+            text = metaParts.joinToString(" · "),
             style = MaterialTheme.typography.bodySmall,
             color = theme.colors.textSecondary,
           )
+          if (targetGeo != null) {
+            Text(
+              text =
+                "3D Pos (${"%.1f".format(targetGeo.worldPosition.x)}, ${"%.1f".format(targetGeo.worldPosition.y)}, ${"%.1f".format(targetGeo.worldPosition.z)})m · Drone ${"%.1f".format(targetGeo.distanceFromDroneM)}m (${targetGeo.bearingFromDroneDeg.toInt()}°)",
+              style = MaterialTheme.typography.labelSmall,
+              color = theme.colors.accent,
+            )
+          }
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
           Icon(Icons.Default.Close, contentDescription = "Close target actions")
+        }
+      }
+
+      if (isScoutCameraActive && onStartRemoteHandoff != null) {
+        Surface(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(12.dp),
+          color = theme.colors.surfaceElevated,
+          border = BorderStroke(1.dp, theme.colors.accent.copy(alpha = 0.65f)),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "Cross-Camera Drone Acquisition ($activeCameraName)",
+              style = MaterialTheme.typography.titleSmall,
+              color = theme.colors.accent,
+            )
+            Text(
+              text = "Command the drone using offline Wi-Fi 3D pose + obstacle avoidance until its onboard camera spots and locks onto #${target.trackId} ${target.label}.",
+              style = MaterialTheme.typography.bodySmall,
+              color = theme.colors.textSecondary,
+            )
+            AutopilotButton(
+              text = "Remote Acquire & Handoff to Drone",
+              onClick = { onStartRemoteHandoff(target) },
+              modifier = Modifier.fillMaxWidth(),
+              compact = true,
+              tag = "remote_handoff_button",
+            )
+          }
         }
       }
 

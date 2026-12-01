@@ -25,17 +25,29 @@ struct DegradeParams {
   int32_t chroma_subsample = 1;
   float block_artifact_strength = 0.0f;
   uint32_t frame_seed = 1337u;
+
+  // Cheap Chinese toy-drone optics, rolling-shutter, and RF/packet corruption params
+  float lens_distortion = 0.0f;          // 0..1 barrel/fisheye distortion
+  float vignette_strength = 0.0f;        // 0..1 radial corner darkening
+  float chromatic_aberration_px = 0.0f;  // 0..6 px radial R/B color fringe
+  float rolling_shutter_wobble = 0.0f;   // 0..1 high-freq motor jello scanline shift
+  float slice_corruption_pct = 0.0f;     // 0..1 BL60x/Jieli UDP fragment strip corruption
+  float temporal_smear_strength = 0.0f;  // 0..1 H.264 P-frame stale macroblock smear
+  float sensor_banding_strength = 0.0f;  // 0..1 CMOS row-banding noise
+  float color_cast_warmth = 0.0f;        // -1..1 cool tint to Jieli reddish/warm ISP cast
 };
 
 /**
  * Reusable C++20 pixel processing engine for Vision Benchmark Studio.
  * Converts Camera2 YUV_420_888 planes directly into oriented clean RGBA8888
- * and applies deterministic, bounded image-quality degradation into RGBA8888
- * with minimal allocations.
+ * and applies deterministic, bounded toy-drone image-quality & wireless-link
+ * degradation into RGBA8888 with pre-allocated scratch buffers (zero per-frame heap churn).
  */
 class NativeVideoDegrader {
  public:
   NativeVideoDegrader() = default;
+
+  void reset_temporal_state();
 
   int64_t process_yuv420_to_rgba(
       const uint8_t* y_ptr, int64_t y_cap, int32_t y_stride,
@@ -54,9 +66,16 @@ class NativeVideoDegrader {
       const uint8_t* oriented_rgba, int32_t in_w, int32_t in_h,
       uint8_t* out_degraded_rgba, const DegradeParams& params);
 
+  void box_blur_rgba(const uint8_t* src, uint8_t* dst, int32_t w, int32_t h, int32_t radius);
+
   std::vector<uint8_t> clean_scratch_;
   std::vector<uint8_t> work_a_;
   std::vector<uint8_t> work_b_;
+  std::vector<uint8_t> blur_scratch_;
+  std::vector<uint8_t> prev_frame_rgba_;
+  int32_t prev_w_ = 0;
+  int32_t prev_h_ = 0;
+  bool has_prev_frame_ = false;
 };
 
 }  // namespace autopilot::benchmark

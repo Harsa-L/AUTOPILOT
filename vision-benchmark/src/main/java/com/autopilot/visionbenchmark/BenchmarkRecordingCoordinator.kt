@@ -151,7 +151,7 @@ class BenchmarkRecordingCoordinator {
         canvas.drawLine(sx, sy, sx + fv.dxNorm * w * 2.5f, sy + fv.dyNorm * h * 2.5f, flowPaint)
       }
 
-      for (t in result.trackedTargets) {
+      for ((idx, t) in result.trackedTargets.withIndex()) {
         val rect =
           RectF(
             (t.boxNormalized.left * w).coerceIn(0f, w),
@@ -159,6 +159,27 @@ class BenchmarkRecordingCoordinator {
             (t.boxNormalized.right * w).coerceIn(0f, w),
             (t.boxNormalized.bottom * h).coerceIn(0f, h),
           )
+        val mask = t.segmentationMask
+        if (mask != null && mask.width > 0 && mask.height > 0 && rect.width() > 2f && rect.height() > 2f) {
+          val maskBmp = Bitmap.createBitmap(mask.width, mask.height, Bitmap.Config.ARGB_8888)
+          val baseRgb = when (idx % 4) {
+            0 -> Color.rgb(0, 229, 255)
+            1 -> Color.rgb(105, 240, 174)
+            2 -> Color.rgb(255, 215, 64)
+            else -> Color.rgb(255, 110, 199)
+          }
+          val rC = Color.red(baseRgb)
+          val gC = Color.green(baseRgb)
+          val bC = Color.blue(baseRgb)
+          val px = IntArray(mask.width * mask.height)
+          for (i in px.indices) {
+            val a = ((mask.alphaMask[i].toInt() and 0xFF) * 0.48f).toInt().coerceIn(0, 140)
+            px[i] = Color.argb(a, rC, gC, bC)
+          }
+          maskBmp.setPixels(px, 0, mask.width, 0, 0, mask.width, mask.height)
+          canvas.drawBitmap(maskBmp, null, rect, null)
+          maskBmp.recycle()
+        }
         canvas.drawRect(rect, boxPaint)
         val caption = "#${t.trackId} ${t.label} ${(t.confidence * 100).toInt()}%"
         val textW = textPaint.measureText(caption)
@@ -200,8 +221,6 @@ private class SingleStreamMp4Writer(
   private var muxerStarted = false
   @Volatile private var framesWritten = 0L
   @Volatile private var samplesWritten = 0L
-  private var firstPtsUs = -1L
-  private var lastPtsUs = 0L
   private var workerFuture: java.util.concurrent.Future<*>? = null
   private val cleanedUp = AtomicBoolean(false)
 
@@ -272,12 +291,7 @@ private class SingleStreamMp4Writer(
     while (running.get() || queue.isNotEmpty()) {
       val item = queue.poll(40L, TimeUnit.MILLISECONDS) ?: continue
       val bmp = item.first
-      val ptsUs = item.second
       try {
-        if (firstPtsUs < 0L) firstPtsUs = ptsUs
-        val monotonicPts =
-          if (ptsUs <= lastPtsUs && framesWritten > 0L) lastPtsUs + (1_000_000L / fps) else ptsUs
-        lastPtsUs = monotonicPts
         val canvas = surf.lockCanvas(Rect(0, 0, width, height))
         try {
           canvas.drawBitmap(bmp, null, Rect(0, 0, width, height), null)

@@ -25,7 +25,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,13 +40,41 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 enum class AutopilotButtonTone {
   PRIMARY,
   SECONDARY,
   EMERGENCY,
   WARNING,
+}
+
+@Composable
+fun rememberOledBurnInOffset(enabled: Boolean = LocalResolvedTheme.current.contextual.oledBurnInShift && LocalResolvedTheme.current.colors.isDark): IntOffset {
+  var step by remember(enabled) { mutableIntStateOf(0) }
+  LaunchedEffect(enabled) {
+    if (!enabled) {
+      step = 0
+      return@LaunchedEffect
+    }
+    while (true) {
+      delay(45_000L)
+      step = (step + 1) % 8
+    }
+  }
+  if (!enabled) return IntOffset.Zero
+  return when (step) {
+    1 -> IntOffset(1, 0)
+    2 -> IntOffset(1, 1)
+    3 -> IntOffset(0, 1)
+    4 -> IntOffset(-1, 1)
+    5 -> IntOffset(-1, 0)
+    6 -> IntOffset(-1, -1)
+    7 -> IntOffset(0, -1)
+    else -> IntOffset.Zero
+  }
 }
 
 @Composable
@@ -57,11 +91,13 @@ fun AutopilotButton(
   val theme = LocalResolvedTheme.current
   val taggedModifier = if (tag != null) modifier.testTag(tag) else modifier
   val shape = RoundedCornerShape(theme.components.buttonRadius)
-  val horizontalPad = if (compact) 10.dp else 16.dp
-  val verticalPad = if (compact) 8.dp else 10.dp
-  val textStyle = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium
-  val iconSize = if (compact) 16.dp else theme.components.iconSizeSm
-  val iconGap = if (compact) 5.dp else 8.dp
+  val horizontalPad = if (compact) 10.dp else 14.dp
+  val verticalPad = if (compact) 4.dp else 7.dp
+  val targetHeight =
+    if (compact) theme.components.compactButtonHeight else theme.components.buttonHeight
+  val textStyle = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium
+  val iconSize = if (compact) 15.dp else theme.components.iconSizeSm
+  val iconGap = if (compact) 5.dp else 7.dp
 
   if (tone == AutopilotButtonTone.SECONDARY) {
     OutlinedButton(
@@ -70,7 +106,7 @@ fun AutopilotButton(
       shape = shape,
       border = BorderStroke(theme.primitives.borderHairline, theme.colors.borderSubtle),
       contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
-      modifier = taggedModifier.defaultMinSize(minHeight = theme.components.buttonHeight),
+      modifier = taggedModifier.minimumInteractiveComponentSize().defaultMinSize(minHeight = targetHeight),
     ) {
       if (icon != null) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(iconSize))
@@ -79,6 +115,7 @@ fun AutopilotButton(
       Text(
         text = text,
         style = textStyle,
+        fontWeight = FontWeight.Medium,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
@@ -110,7 +147,7 @@ fun AutopilotButton(
           disabledContentColor = theme.colors.textSecondary,
         ),
       contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
-      modifier = taggedModifier.defaultMinSize(minHeight = theme.components.buttonHeight),
+      modifier = taggedModifier.minimumInteractiveComponentSize().defaultMinSize(minHeight = targetHeight),
     ) {
       if (icon != null) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(iconSize))
@@ -119,6 +156,7 @@ fun AutopilotButton(
       Text(
         text = text,
         style = textStyle,
+        fontWeight = FontWeight.Medium,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
@@ -139,7 +177,7 @@ fun AutopilotCard(
     shape = shape,
     color = if (elevated) theme.colors.surfaceElevated else theme.colors.surface,
     border = BorderStroke(theme.primitives.borderHairline, theme.colors.borderSubtle),
-    tonalElevation = if (elevated) 2.dp else 0.dp,
+    tonalElevation = if (elevated && !theme.colors.isOledPureBlack) 1.dp else 0.dp,
   ) {
     Column(modifier = Modifier.padding(theme.components.cardPadding), content = content)
   }
@@ -159,7 +197,7 @@ fun GlassHudPanel(
         .clip(shape)
         .background(glassColor)
         .border(theme.primitives.borderHairline, theme.colors.borderSubtle, shape)
-        .padding(horizontal = 12.dp, vertical = 8.dp),
+        .padding(horizontal = 10.dp, vertical = 6.dp),
     content = content,
   )
 }
@@ -187,17 +225,19 @@ fun StatusBadge(
       StatusTone.INFO -> theme.colors.statusInfo
       StatusTone.MUTED -> theme.colors.textSecondary
     }
+  val fillAlpha = if (theme.colors.isOledPureBlack) 0.10f else 0.14f
+  val borderAlpha = if (theme.contextual.oledDimChrome) 0.30f else 0.45f
   Row(
     modifier =
       modifier
         .clip(RoundedCornerShape(50))
-        .background(color.copy(alpha = 0.14f))
-        .border(theme.primitives.borderHairline, color.copy(alpha = 0.45f), RoundedCornerShape(50))
-        .padding(horizontal = 10.dp, vertical = 4.dp),
+        .background(color.copy(alpha = fillAlpha))
+        .border(theme.primitives.borderHairline, color.copy(alpha = borderAlpha), RoundedCornerShape(50))
+        .padding(horizontal = 8.dp, vertical = 3.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
   ) {
-    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(color))
+    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(color))
     Text(
       text = label,
       style = MaterialTheme.typography.labelSmall,
@@ -229,13 +269,13 @@ fun TelemetryPill(
     modifier =
       modifier
         .clip(RoundedCornerShape(theme.primitives.radiusSmall))
-        .background(theme.colors.surfaceElevated)
+        .background(if (theme.colors.isOledPureBlack) theme.colors.surface else theme.colors.surfaceElevated)
         .border(
           theme.primitives.borderHairline,
           theme.colors.borderSubtle,
           RoundedCornerShape(theme.primitives.radiusSmall),
         )
-        .padding(horizontal = 10.dp, vertical = 6.dp),
+        .padding(horizontal = 8.dp, vertical = 5.dp),
   ) {
     Text(
       text = label.uppercase(),
@@ -243,7 +283,7 @@ fun TelemetryPill(
       color = theme.colors.textSecondary,
       maxLines = 1,
     )
-    Spacer(Modifier.height(2.dp))
+    Spacer(Modifier.height(1.dp))
     Text(
       text = value,
       style = MaterialTheme.typography.labelMedium,

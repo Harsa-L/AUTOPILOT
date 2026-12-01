@@ -42,6 +42,8 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 kotlinxSerialization = "1.8.0"
 litert = "2.3.0"
+opencv = "4.12.0"
+arcore = "1.51.0"
 
 
 [libraries]
@@ -100,6 +102,8 @@ googleid = { group = "com.google.android.libraries.identity.googleid", name = "g
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version.ref = "litert" }
+opencv = { group = "org.opencv", name = "opencv", version.ref = "opencv" }
+arcore = { group = "com.google.ar", name = "core", version.ref = "arcore" }
 
 
 [plugins]

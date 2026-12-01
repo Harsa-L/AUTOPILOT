@@ -102,56 +102,16 @@ fun BenchmarkDegradeTab(vm: VisionBenchmarkViewModel) {
   }
 
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxSize().testTag("degrade_tab_list"),
     contentPadding = PaddingValues(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item {
-      AutopilotCard(modifier = Modifier.fillMaxWidth()) {
-        Text(
-          text = "Phone Camera Source (Camera2)",
-          style = MaterialTheme.typography.titleSmall,
-          color = theme.colors.textPrimary,
-        )
-        Spacer(Modifier.height(6.dp))
-        if (cameras.isEmpty()) {
-          Text(
-            text = "No Camera2 devices enumerated yet.",
-            style = MaterialTheme.typography.bodySmall,
-            color = theme.colors.textSecondary,
-          )
-        } else {
-          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            cameras.forEach { cam ->
-              FilterChip(
-                selected = cam.cameraId == cameraConfig.cameraId,
-                onClick = { vm.selectCamera(cam.cameraId) },
-                label = { Text(cam.displayLabel, style = MaterialTheme.typography.labelSmall) },
-                modifier = Modifier.testTag("camera_chip_${cam.cameraId}"),
-              )
-            }
-          }
-          val selectedCam = cameras.firstOrNull { it.cameraId == cameraConfig.cameraId }
-          if (selectedCam != null) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-              text = "Capture Resolution",
-              style = MaterialTheme.typography.labelSmall,
-              color = theme.colors.textSecondary,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              selectedCam.supportedResolutions.forEach { res ->
-                val activeRes = "${cameraConfig.captureWidth}x${cameraConfig.captureHeight}"
-                FilterChip(
-                  selected = res == activeRes,
-                  onClick = { vm.selectCameraResolution(res) },
-                  label = { Text(res, style = MaterialTheme.typography.labelSmall) },
-                )
-              }
-            }
-          }
-        }
-      }
+      BenchmarkInputSourceCard(vm = vm)
+    }
+
+    item {
+      BenchmarkOpenCvProcessingCard(vm = vm)
     }
 
     item {
@@ -495,6 +455,13 @@ fun BenchmarkDegradeTab(vm: VisionBenchmarkViewModel) {
           onValueChange = { v -> vm.updateManualConfig { it.copy(chromaSubsample = v.toInt()) } },
         )
       }
+    }
+
+    item {
+      ToyDroneOpticsCard(
+        cfg = cfg,
+        onUpdate = { transform -> vm.updateManualConfig(transform) },
+      )
     }
 
     item {
